@@ -147,6 +147,47 @@ pub enum DeadKeyStatus {
     Composing(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragOperation {
+    Copy,
+    Move,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DragOperations {
+    pub copy: bool,
+    pub mov: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragEventKind {
+    Motion,
+    Leave,
+    Drop,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DragEvent {
+    pub kind: DragEventKind,
+    pub coords: Point,
+    pub mimes: Vec<String>,
+    pub allowed: DragOperations,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum DragDataError {
+    #[error("no drop in progress")]
+    NoDrop,
+    #[error("type not offered")]
+    NotFound,
+    #[error("data too big")]
+    TooBig,
+    #[error("i/o error")]
+    Io,
+}
+
+pub const MAX_DRAG_DATA_BYTES: usize = 64 * 1024 * 1024;
+
 #[derive(Debug)]
 pub enum WindowEvent {
     /// Called when the window close button is clicked.
@@ -190,6 +231,8 @@ pub enum WindowEvent {
     MouseLeave,
 
     AppearanceChanged(Appearance),
+
+    Drag(DragEvent),
 
     Notification(Box<dyn Any + Send + Sync>),
 
@@ -311,6 +354,14 @@ pub trait WindowOps {
 
     /// Set some text in the clipboard
     fn set_clipboard(&self, clipboard: Clipboard, text: String);
+
+    fn drag_set_status(&self, _operation: Option<DragOperation>, _mimes: Vec<String>) {}
+
+    fn drag_read(&self, _mime: String) -> Future<Vec<u8>> {
+        Future::err(DragDataError::NoDrop.into())
+    }
+
+    fn drag_finish(&self, _operation: Option<DragOperation>) {}
 
     /// Set window level. Depending on the environment and user preferences
     fn set_window_level(&self, _level: WindowLevel) {}

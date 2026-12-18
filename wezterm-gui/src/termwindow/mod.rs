@@ -1060,6 +1060,7 @@ impl TermWindow {
                 pane.send_paste(&paths)?;
                 Ok(true)
             }
+            WindowEvent::Drag(_) => Ok(true),
             WindowEvent::DraggedFile(_) => Ok(true),
         }
     }

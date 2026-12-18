@@ -83,6 +83,7 @@ impl MyWindow {
             | WindowEvent::AdviseModifiersLedStatus(_, _)
             | WindowEvent::Notification(_)
             | WindowEvent::FocusChanged(_)
+            | WindowEvent::Drag(_)
             | WindowEvent::DraggedFile(_)
             | WindowEvent::DroppedFile(_)
             | WindowEvent::DroppedUrl(_)

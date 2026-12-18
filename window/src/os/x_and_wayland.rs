@@ -9,8 +9,8 @@ use crate::os::x11::connection::XConnection;
 use crate::os::x11::window::XWindow;
 use crate::screen::Screens;
 use crate::{
-    Appearance, Clipboard, CursorIcon, Rect, RequestedWindowGeometry, ResizeIncrement, ScreenPoint,
-    WindowEvent, WindowOps,
+    Appearance, Clipboard, CursorIcon, DragOperation, Rect, RequestedWindowGeometry,
+    ResizeIncrement, ScreenPoint, WindowEvent, WindowOps,
 };
 use async_trait::async_trait;
 use config::ConfigHandle;
@@ -406,6 +406,30 @@ impl WindowOps for Window {
             Self::X11(x) => x.set_clipboard(clipboard, text),
             #[cfg(feature = "wayland")]
             Self::Wayland(w) => w.set_clipboard(clipboard, text),
+        }
+    }
+
+    fn drag_set_status(&self, operation: Option<DragOperation>, mimes: Vec<String>) {
+        match self {
+            Self::X11(x) => x.drag_set_status(operation, mimes),
+            #[cfg(feature = "wayland")]
+            Self::Wayland(w) => w.drag_set_status(operation, mimes),
+        }
+    }
+
+    fn drag_read(&self, mime: String) -> Future<Vec<u8>> {
+        match self {
+            Self::X11(x) => x.drag_read(mime),
+            #[cfg(feature = "wayland")]
+            Self::Wayland(w) => w.drag_read(mime),
+        }
+    }
+
+    fn drag_finish(&self, operation: Option<DragOperation>) {
+        match self {
+            Self::X11(x) => x.drag_finish(operation),
+            #[cfg(feature = "wayland")]
+            Self::Wayland(w) => w.drag_finish(operation),
         }
     }
 }

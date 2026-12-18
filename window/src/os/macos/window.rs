@@ -9,10 +9,11 @@ use crate::os::macos::menu::{MenuItem, RepresentedItem};
 use crate::parameters::{Border, Parameters, TitleBar};
 use crate::scroll::ScrollAccumulator;
 use crate::{
-    Clipboard, Connection, CursorIcon, DeadKeyStatus, Dimensions, Handled, KeyCode, KeyEvent,
-    Modifiers, MouseButtons, MouseEvent, MouseEventKind, MousePress, Point, RawKeyEvent, Rect,
+    Clipboard, Connection, CursorIcon, DeadKeyStatus, Dimensions, DragDataError, DragEvent,
+    DragEventKind, DragOperation, DragOperations, Handled, KeyCode, KeyEvent, Modifiers,
+    MouseButtons, MouseEvent, MouseEventKind, MousePress, Point, RawKeyEvent, Rect,
     RequestedWindowGeometry, ResizeIncrement, ResolvedGeometry, ScreenPoint, Size, ULength,
-    WindowDecorations, WindowEvent, WindowEventSender, WindowOps, WindowState,
+    WindowDecorations, WindowEvent, WindowEventSender, WindowOps, WindowState, MAX_DRAG_DATA_BYTES,
 };
 use anyhow::{anyhow, bail, ensure};
 use async_trait::async_trait;
@@ -24,8 +25,8 @@ use cocoa::appkit::{
 };
 use cocoa::base::*;
 use cocoa::foundation::{
-    NSArray, NSAutoreleasePool, NSFastEnumeration, NSInteger, NSNotFound, NSPoint, NSRect, NSSize,
-    NSString, NSUInteger,
+    NSArray, NSAutoreleasePool, NSData, NSInteger, NSNotFound, NSPoint, NSRect, NSSize, NSString,
+    NSUInteger,
 };
 use config::window::WindowLevel;
 use config::{ConfigHandle, RgbaColor, SrgbaTuple};
@@ -45,8 +46,8 @@ use raw_window_handle::{
 };
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{c_void, CStr};
-use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::str::FromStr;
@@ -506,6 +507,7 @@ impl Window {
                 ime_last_event: None,
                 live_resizing: false,
                 ime_text: String::new(),
+                dnd: DragState::default(),
             }));
 
             let window: id = msg_send![get_window_class(), alloc];
@@ -614,10 +616,22 @@ impl Window {
             ];
 
             // register for drag and drop operations.
+            let drag_types: Vec<StrongPtr> = [
+                "public.file-url",
+                "public.url",
+                "public.utf8-plain-text",
+                "public.data",
+                "public.item",
+                "public.content",
+            ]
+            .iter()
+            .map(|t| nsstring(t))
+            .collect();
+            let mut drag_type_ids: Vec<id> = drag_types.iter().map(|t| **t).collect();
+            drag_type_ids.push(appkit::NSFilenamesPboardType);
             let () = msg_send![
-                *window,
-                registerForDraggedTypes:
-                    NSArray::arrayWithObject(nil, appkit::NSFilenamesPboardType)
+                *view,
+                registerForDraggedTypes: NSArray::arrayWithObjects(nil, &drag_type_ids)
             ];
 
             let frame = NSView::frame(*view);
@@ -834,6 +848,38 @@ impl WindowOps for Window {
 
     fn set_clipboard(&self, _clipboard: Clipboard, text: String) {
         ClipboardContext::new().write(text).ok();
+    }
+
+    fn drag_set_status(&self, operation: Option<DragOperation>, mimes: Vec<String>) {
+        Connection::with_window_inner(self.id, move |inner| {
+            if let Some(window_view) = WindowView::get_this(unsafe { &**inner.view }) {
+                let mut state = window_view.inner.borrow_mut();
+                if state.dnd.active {
+                    state.dnd.status = operation;
+                    state.dnd.status_mimes = mimes;
+                }
+            }
+            Ok(())
+        });
+    }
+
+    fn drag_read(&self, mime: String) -> Future<Vec<u8>> {
+        Connection::with_window_inner(self.id, move |inner| {
+            let window_view =
+                WindowView::get_this(unsafe { &**inner.view }).ok_or(DragDataError::NoDrop)?;
+            let state = window_view.inner.borrow();
+            let data = state.dnd.data.as_ref().ok_or(DragDataError::NoDrop)?;
+            Ok(data.get(&mime).ok_or(DragDataError::NotFound)?.clone()?)
+        })
+    }
+
+    fn drag_finish(&self, _operation: Option<DragOperation>) {
+        Connection::with_window_inner(self.id, move |inner| {
+            if let Some(window_view) = WindowView::get_this(unsafe { &**inner.view }) {
+                window_view.inner.borrow_mut().dnd.data = None;
+            }
+            Ok(())
+        });
     }
 
     fn toggle_fullscreen(&self) {
@@ -1629,6 +1675,113 @@ struct Inner {
     live_resizing: bool,
 
     ime_text: String,
+
+    dnd: DragState,
+}
+
+enum DragSource {
+    FileUrls,
+    Text,
+    Uti(String),
+}
+
+#[derive(Default)]
+struct DragState {
+    active: bool,
+    offered: Vec<(String, DragSource)>,
+    source_mask: NSUInteger,
+    allowed: DragOperations,
+    coords: Point,
+    status: Option<DragOperation>,
+    status_mimes: Vec<String>,
+    data: Option<HashMap<String, Result<Vec<u8>, DragDataError>>>,
+}
+
+const UTI_ROUNDTRIP_PREFIX: &str = "uti-is-typical-apple-nih.";
+const NS_DRAG_OPERATION_COPY: NSUInteger = 1;
+const NS_DRAG_OPERATION_GENERIC: NSUInteger = 4;
+const NS_DRAG_OPERATION_MOVE: NSUInteger = 16;
+const NS_UTF8_STRING_ENCODING: NSUInteger = 4;
+
+fn uti_to_mime(uti: &str, lookup: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+    if uti == "public.utf8-plain-text" {
+        return Some("text/plain".to_string());
+    }
+    let mime = match uti.strip_prefix(UTI_ROUNDTRIP_PREFIX) {
+        Some(hex) => {
+            let bytes = hex
+                .as_bytes()
+                .chunks(2)
+                .map(|pair| {
+                    let hi = char::from(pair[0]).to_digit(16)?;
+                    let lo = char::from(*pair.get(1)?).to_digit(16)?;
+                    Some((hi << 4 | lo) as u8)
+                })
+                .collect::<Option<Vec<u8>>>()?;
+            String::from_utf8(bytes).ok()?
+        }
+        None => lookup(uti)?,
+    };
+    (!mime.is_empty()).then_some(mime)
+}
+
+fn uttype_mime(uti: &str) -> Option<String> {
+    let cls = Class::get("UTType")?;
+    unsafe {
+        let ty: id = msg_send![cls, typeWithIdentifier: *nsstring(uti)];
+        if ty.is_null() {
+            return None;
+        }
+        let mime: id = msg_send![ty, preferredMIMEType];
+        ns_to_string(mime)
+    }
+}
+
+unsafe fn ns_to_string(s: id) -> Option<String> {
+    if s.is_null() {
+        return None;
+    }
+    let ptr = NSString::UTF8String(s);
+    if ptr.is_null() {
+        return None;
+    }
+    Some(CStr::from_ptr(ptr).to_string_lossy().into_owned())
+}
+
+unsafe fn ns_data_to_vec(data: id, budget: usize) -> Result<Vec<u8>, DragDataError> {
+    if data.is_null() {
+        return Err(DragDataError::Io);
+    }
+    let len = data.length() as usize;
+    if len > budget {
+        return Err(DragDataError::TooBig);
+    }
+    let ptr = data.bytes() as *const u8;
+    if len == 0 || ptr.is_null() {
+        return Ok(vec![]);
+    }
+    Ok(std::slice::from_raw_parts(ptr, len).to_vec())
+}
+
+fn allowed_from_mask(mask: NSUInteger) -> DragOperations {
+    let generic = mask & NS_DRAG_OPERATION_GENERIC != 0;
+    DragOperations {
+        copy: generic || mask & NS_DRAG_OPERATION_COPY != 0,
+        mov: generic || mask & NS_DRAG_OPERATION_MOVE != 0,
+    }
+}
+
+fn operation_to_mask(operation: Option<DragOperation>, source_mask: NSUInteger) -> NSUInteger {
+    let bit = match operation {
+        None => return 0,
+        Some(DragOperation::Copy) => NS_DRAG_OPERATION_COPY,
+        Some(DragOperation::Move) => NS_DRAG_OPERATION_MOVE,
+    };
+    if source_mask & bit != 0 {
+        bit
+    } else {
+        source_mask & NS_DRAG_OPERATION_GENERIC
+    }
 }
 
 #[repr(C)]
@@ -1782,6 +1935,22 @@ impl Keyboard {
 }
 
 impl Inner {
+    fn emit_drag(&mut self, kind: DragEventKind) {
+        let (coords, mimes) = match kind {
+            DragEventKind::Leave => (Point::new(0, 0), vec![]),
+            _ => (
+                self.dnd.coords,
+                self.dnd.offered.iter().map(|(m, _)| m.clone()).collect(),
+            ),
+        };
+        self.events.dispatch(WindowEvent::Drag(DragEvent {
+            kind,
+            coords,
+            mimes,
+            allowed: self.dnd.allowed,
+        }));
+    }
+
     fn enable_opengl(&mut self) -> anyhow::Result<Rc<glium::backend::Context>> {
         let view = self.view_id.as_ref().unwrap().load();
         let glium_context = GlContextPair::create(*view)?;
@@ -2374,29 +2543,34 @@ impl WindowView {
         }
     }
 
-    fn mouse_common(this: &mut Object, nsevent: id, kind: MouseEventKind) {
-        let view = this as id;
-        let coords;
-        let mouse_buttons;
-        let modifiers;
-        let screen_coords;
+    fn window_point_to_backing(view: id, point: NSPoint) -> Point {
         unsafe {
-            let point = NSView::convertPoint_fromView_(view, nsevent.locationInWindow(), nil);
+            let point = NSView::convertPoint_fromView_(view, point, nil);
             let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(point.x, point.y));
             let backing_rect = NSView::convertRectToBacking(view, rect);
             // backing_rect computes abs() values, so we need to restore the sign
             // from the original point
-            coords = NSPoint::new(
-                f64::copysign(backing_rect.size.width, point.x),
-                f64::copysign(backing_rect.size.height, point.y),
-            );
+            Point::new(
+                f64::copysign(backing_rect.size.width, point.x) as isize,
+                f64::copysign(backing_rect.size.height, point.y) as isize,
+            )
+        }
+    }
+
+    fn mouse_common(this: &mut Object, nsevent: id, kind: MouseEventKind) {
+        let view = this as id;
+        let coords = Self::window_point_to_backing(view, unsafe { nsevent.locationInWindow() });
+        let mouse_buttons;
+        let modifiers;
+        let screen_coords;
+        unsafe {
             mouse_buttons = decode_mouse_buttons(NSEvent::pressedMouseButtons(nsevent));
             modifiers = key_modifiers(nsevent.modifierFlags());
             screen_coords = NSEvent::mouseLocation(nsevent);
         }
         let event = MouseEvent {
             kind,
-            coords: Point::new(coords.x as isize, coords.y as isize),
+            coords,
             screen_coords: cartesian_to_screen_point(screen_coords),
             mouse_buttons,
             modifiers,
@@ -3139,55 +3313,187 @@ impl WindowView {
         }
     }
 
-    extern "C" fn dragging_entered(this: &mut Object, _: Sel, sender: id) -> BOOL {
-        if let Some(this) = Self::get_this(this) {
-            let mut inner = this.inner.borrow_mut();
+    fn drag_location(this: &mut Object, sender: id) -> Point {
+        let point: NSPoint = unsafe { msg_send![sender, draggingLocation] };
+        Self::window_point_to_backing(this as id, point)
+    }
 
-            let pb: id = unsafe { msg_send![sender, draggingPasteboard] };
-            if pb.is_null() {
-                return NO;
+    fn drag_offered(pb: id) -> Vec<(String, DragSource)> {
+        let mut offered: Vec<(String, DragSource)> = vec![];
+        unsafe {
+            let can_read = |cls: &Class| {
+                let classes = NSArray::arrayWithObject(nil, cls as *const Class as id);
+                from_yes_no(pb.canReadObjectForClasses_options(classes, nil))
+            };
+            if can_read(class!(NSURL)) {
+                offered.push(("text/uri-list".to_string(), DragSource::FileUrls));
             }
-
-            let filenames =
-                unsafe { NSPasteboard::propertyListForType(pb, appkit::NSFilenamesPboardType) };
-            if filenames.is_null() {
-                return NO;
+            if can_read(class!(NSString)) {
+                offered.push(("text/plain".to_string(), DragSource::Text));
             }
-
-            let paths = unsafe { filenames.iter() }
-                .map(|file| unsafe {
-                    let path = nsstring_to_str(file);
-                    PathBuf::from(path)
-                })
-                .collect::<Vec<_>>();
-            inner.events.dispatch(WindowEvent::DraggedFile(paths));
+            let items = pb.pasteboardItems();
+            if items.is_null() {
+                return offered;
+            }
+            for i in 0..items.count() {
+                let types: id = msg_send![items.objectAtIndex(i), types];
+                if types.is_null() {
+                    continue;
+                }
+                for j in 0..types.count() {
+                    let Some(uti) = ns_to_string(types.objectAtIndex(j)) else {
+                        continue;
+                    };
+                    if let Some(mime) = uti_to_mime(&uti, uttype_mime) {
+                        if !offered.iter().any(|(m, _)| *m == mime) {
+                            offered.push((mime, DragSource::Uti(uti)));
+                        }
+                    }
+                }
+            }
         }
+        offered
+    }
+
+    unsafe fn read_drag_data(
+        pb: id,
+        source: &DragSource,
+        budget: usize,
+    ) -> Result<Vec<u8>, DragDataError> {
+        if pb.is_null() {
+            return Err(DragDataError::Io);
+        }
+        match source {
+            DragSource::FileUrls => {
+                let classes = NSArray::arrayWithObject(nil, class!(NSURL) as *const Class as id);
+                let urls = pb.readObjectsForClasses_options(classes, nil);
+                if urls.is_null() {
+                    return Err(DragDataError::Io);
+                }
+                let mut list = String::new();
+                for i in 0..urls.count() {
+                    let url: id = msg_send![urls.objectAtIndex(i), absoluteString];
+                    if let Some(url) = ns_to_string(url) {
+                        list.push_str(&url);
+                        list.push_str("\r\n");
+                    }
+                    if list.len() > budget {
+                        return Err(DragDataError::TooBig);
+                    }
+                }
+                Ok(list.into_bytes())
+            }
+            DragSource::Text => {
+                let text = pb.stringForType(appkit::NSPasteboardTypeString);
+                if text.is_null() {
+                    return Err(DragDataError::Io);
+                }
+                let data: id = msg_send![text, dataUsingEncoding: NS_UTF8_STRING_ENCODING];
+                ns_data_to_vec(data, budget)
+            }
+            DragSource::Uti(uti) => ns_data_to_vec(pb.dataForType(*nsstring(uti)), budget),
+        }
+    }
+
+    extern "C" fn dragging_entered(this: &mut Object, _: Sel, sender: id) -> NSUInteger {
+        let coords = Self::drag_location(this, sender);
+        let Some(myself) = Self::get_this(this) else {
+            return 0;
+        };
+        let Ok(mut inner) = myself.inner.try_borrow_mut() else {
+            return 0;
+        };
+        let pb: id = unsafe { msg_send![sender, draggingPasteboard] };
+        let source_mask: NSUInteger = unsafe { msg_send![sender, draggingSourceOperationMask] };
+        inner.dnd = DragState {
+            offered: if pb.is_null() {
+                vec![]
+            } else {
+                Self::drag_offered(pb)
+            },
+            source_mask,
+            allowed: allowed_from_mask(source_mask),
+            coords,
+            ..DragState::default()
+        };
+        if inner.dnd.offered.is_empty() {
+            return 0;
+        }
+        inner.dnd.active = true;
+        inner.emit_drag(DragEventKind::Motion);
+        operation_to_mask(inner.dnd.status, source_mask)
+    }
+
+    extern "C" fn dragging_updated(this: &mut Object, _: Sel, sender: id) -> NSUInteger {
+        let coords = Self::drag_location(this, sender);
+        let Some(myself) = Self::get_this(this) else {
+            return 0;
+        };
+        let Ok(mut inner) = myself.inner.try_borrow_mut() else {
+            return 0;
+        };
+        if !inner.dnd.active {
+            return 0;
+        }
+        let source_mask: NSUInteger = unsafe { msg_send![sender, draggingSourceOperationMask] };
+        let allowed = allowed_from_mask(source_mask);
+        inner.dnd.source_mask = source_mask;
+        if coords != inner.dnd.coords || allowed != inner.dnd.allowed {
+            inner.dnd.coords = coords;
+            inner.dnd.allowed = allowed;
+            inner.emit_drag(DragEventKind::Motion);
+        }
+        operation_to_mask(inner.dnd.status, source_mask)
+    }
+
+    extern "C" fn dragging_exited(this: &mut Object, _: Sel, _sender: id) {
+        if let Some(myself) = Self::get_this(this) {
+            if let Ok(mut inner) = myself.inner.try_borrow_mut() {
+                if inner.dnd.active {
+                    inner.dnd.active = false;
+                    inner.emit_drag(DragEventKind::Leave);
+                }
+            }
+        }
+    }
+
+    extern "C" fn wants_periodic_dragging_updates(_this: &mut Object, _: Sel) -> BOOL {
         YES
     }
 
     extern "C" fn perform_drag_operation(this: &mut Object, _: Sel, sender: id) -> BOOL {
-        if let Some(this) = Self::get_this(this) {
-            let mut inner = this.inner.borrow_mut();
-
-            let pb: id = unsafe { msg_send![sender, draggingPasteboard] };
-            if pb.is_null() {
-                return NO;
-            }
-
-            let filenames =
-                unsafe { NSPasteboard::propertyListForType(pb, appkit::NSFilenamesPboardType) };
-            if filenames.is_null() {
-                return NO;
-            }
-
-            let paths = unsafe { filenames.iter() }
-                .map(|file| unsafe {
-                    let path = nsstring_to_str(file);
-                    PathBuf::from(path)
-                })
-                .collect::<Vec<_>>();
-            inner.events.dispatch(WindowEvent::DroppedFile(paths));
+        let Some(myself) = Self::get_this(this) else {
+            return NO;
+        };
+        let Ok(mut inner) = myself.inner.try_borrow_mut() else {
+            return NO;
+        };
+        if !inner.dnd.active {
+            return NO;
         }
+        inner.dnd.active = false;
+        if inner.dnd.status.is_none() {
+            inner.emit_drag(DragEventKind::Leave);
+            return NO;
+        }
+        let pb: id = unsafe { msg_send![sender, draggingPasteboard] };
+        let mut data = HashMap::new();
+        let mut budget = MAX_DRAG_DATA_BYTES;
+        for mime in &inner.dnd.status_mimes {
+            if data.contains_key(mime) {
+                continue;
+            }
+            let Some((_, source)) = inner.dnd.offered.iter().find(|(m, _)| m == mime) else {
+                continue;
+            };
+            let result = unsafe { Self::read_drag_data(pb, source, budget) };
+            if let Ok(bytes) = &result {
+                budget -= bytes.len();
+            }
+            data.insert(mime.clone(), result);
+        }
+        inner.dnd.data = Some(data);
+        inner.emit_drag(DragEventKind::Drop);
         YES
     }
 
@@ -3476,7 +3782,19 @@ impl WindowView {
             );
             cls.add_method(
                 sel!(draggingEntered:),
-                Self::dragging_entered as extern "C" fn(&mut Object, Sel, id) -> BOOL,
+                Self::dragging_entered as extern "C" fn(&mut Object, Sel, id) -> NSUInteger,
+            );
+            cls.add_method(
+                sel!(draggingUpdated:),
+                Self::dragging_updated as extern "C" fn(&mut Object, Sel, id) -> NSUInteger,
+            );
+            cls.add_method(
+                sel!(draggingExited:),
+                Self::dragging_exited as extern "C" fn(&mut Object, Sel, id),
+            );
+            cls.add_method(
+                sel!(wantsPeriodicDraggingUpdates),
+                Self::wants_periodic_dragging_updates as extern "C" fn(&mut Object, Sel) -> BOOL,
             );
             cls.add_method(
                 sel!(performDragOperation:),
@@ -3485,5 +3803,80 @@ impl WindowView {
         }
 
         cls.register()
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn drag_helpers() {
+        let fake = |uti: &str| (uti == "public.png").then(|| "image/png".to_string());
+        for (uti, want) in [
+            ("public.utf8-plain-text", Some("text/plain")),
+            (
+                "uti-is-typical-apple-nih.746578742f706c61696e",
+                Some("text/plain"),
+            ),
+            (
+                "uti-is-typical-apple-nih.6170706C69636174696F6E2F78",
+                Some("application/x"),
+            ),
+            ("uti-is-typical-apple-nih.", None),
+            ("uti-is-typical-apple-nih.746", None),
+            ("uti-is-typical-apple-nih.zz", None),
+            ("uti-is-typical-apple-nih.+f", None),
+            ("uti-is-typical-apple-nih.ff", None),
+            ("public.png", Some("image/png")),
+            ("public.file-url", None),
+        ] {
+            assert_eq!(uti_to_mime(uti, fake).as_deref(), want, "{uti}");
+        }
+        if Class::get("UTType").is_some() {
+            assert_eq!(uttype_mime("public.png").as_deref(), Some("image/png"));
+            assert_eq!(uttype_mime("public.file-url"), None);
+        }
+
+        for (mask, copy, mov) in [
+            (0, false, false),
+            (NS_DRAG_OPERATION_COPY, true, false),
+            (NS_DRAG_OPERATION_MOVE, false, true),
+            (NS_DRAG_OPERATION_GENERIC, true, true),
+            (NSUInteger::MAX, true, true),
+        ] {
+            assert_eq!(
+                allowed_from_mask(mask),
+                DragOperations { copy, mov },
+                "{mask}"
+            );
+        }
+
+        for (operation, mask, want) in [
+            (None, NSUInteger::MAX, 0),
+            (
+                Some(DragOperation::Copy),
+                NS_DRAG_OPERATION_COPY,
+                NS_DRAG_OPERATION_COPY,
+            ),
+            (
+                Some(DragOperation::Copy),
+                NS_DRAG_OPERATION_GENERIC,
+                NS_DRAG_OPERATION_GENERIC,
+            ),
+            (Some(DragOperation::Copy), NS_DRAG_OPERATION_MOVE, 0),
+            (
+                Some(DragOperation::Move),
+                NSUInteger::MAX,
+                NS_DRAG_OPERATION_MOVE,
+            ),
+            (Some(DragOperation::Move), 5, NS_DRAG_OPERATION_GENERIC),
+        ] {
+            assert_eq!(
+                operation_to_mask(operation, mask),
+                want,
+                "{operation:?} {mask}"
+            );
+        }
     }
 }

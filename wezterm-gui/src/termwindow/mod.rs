@@ -1040,8 +1040,14 @@ impl TermWindow {
             WindowEvent::Drag(ev) => {
                 let hit = self.pane_at(ev.coords);
                 let active = self.get_active_pane_or_overlay().map(|p| p.pane_id());
+                let overlaid = hit
+                    .map(|h| h.pane_id)
+                    .filter(|id| self.pane_state(*id).overlay.is_some());
                 let mux = Mux::get();
                 let actions = self.dnd.on_drag(&ev, hit, active, &mut |id, e| {
+                    if overlaid == Some(id) && !matches!(e, DndHostEvent::Leave) {
+                        return false;
+                    }
                     mux.get_pane(id).map_or(false, |pane| pane.dnd_event(e))
                 });
                 self.run_dnd_actions(actions, window);
@@ -1132,6 +1138,13 @@ impl TermWindow {
                     .detach();
                 }
                 DndAction::ReadForPaste { pane_id, mime } => {
+                    let pane = match self.get_active_pane_or_overlay() {
+                        Some(pane) if pane.pane_id() == pane_id => pane,
+                        _ => {
+                            window.drag_finish(None);
+                            continue;
+                        }
+                    };
                     let future = window.drag_read(mime.clone());
                     let window = window.clone();
                     let quoting = self.config.quote_dropped_files;
@@ -1144,7 +1157,7 @@ impl TermWindow {
                         let pasted = data
                             .ok()
                             .and_then(|data| legacy_paste_text(&mime, &data, quoting))
-                            .and_then(|text| Mux::get().get_pane(pane_id)?.send_paste(&text).ok());
+                            .and_then(|text| pane.send_paste(&text).ok());
                         window.drag_finish(pasted.map(|_| DragOperation::Copy));
                     })
                     .detach();

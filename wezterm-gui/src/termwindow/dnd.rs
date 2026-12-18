@@ -183,6 +183,11 @@ impl DndRouter {
             )
         });
         self.hover_is_protocol = is_protocol;
+        if was_protocol && !is_protocol {
+            if let Some(pane) = target {
+                deliver(pane, DndHostEvent::Leave);
+            }
+        }
 
         if is_protocol {
             if is_drop {
@@ -523,6 +528,12 @@ mod tests {
         assert_eq!(
             (a, c[0].1.clone()),
             (vec![status(true, &[NOTE])], DndHostEvent::Leave)
+        );
+        drag(&mut r, DragEventKind::Motion, m, m, one, &[P1]);
+        let (a, c) = drag(&mut r, DragEventKind::Motion, m, m, one, &[]);
+        assert_eq!(
+            (a, c.len(), c[1].1.clone()),
+            (vec![status(true, &[NOTE])], 2, DndHostEvent::Leave)
         );
         for _ in 0..2 {
             let (a, _) = drag(&mut r, DragEventKind::Motion, Some(P2), m, one, &[]);

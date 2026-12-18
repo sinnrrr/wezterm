@@ -4,24 +4,15 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use std::convert::TryFrom;
-use std::sync::atomic::{AtomicBool, Ordering};
 use wezterm_escape_parser::dnd::KittyDnd;
+
+pub use crate::terminalstate::dnd::{is_enabled, set_enabled};
 
 pub const CHUNK_BYTES: usize = 3072;
 pub const MAX_MIME_LIST_BYTES: usize = 65536;
 pub const MAX_PENDING_REQUESTS: usize = 128;
 pub const MAX_DROP_BYTES: usize = 64 * 1024 * 1024;
 const TEXT_CHUNK_BYTES: usize = 4096;
-
-static ENABLED: AtomicBool = AtomicBool::new(false);
-
-pub fn set_enabled(enabled: bool) {
-    ENABLED.store(enabled, Ordering::Relaxed);
-}
-
-pub fn is_enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "use_serde", derive(Serialize, Deserialize))]
@@ -38,7 +29,7 @@ pub struct DndOperations {
 
 impl DndOperations {
     fn bits(self) -> u32 {
-        u32::from(self.copy) | (u32::from(self.mov) << 1)
+        u32::from(self.copy) + 2 * u32::from(self.mov)
     }
 }
 
@@ -180,16 +171,16 @@ fn clean(mimes: Vec<String>) -> Vec<String> {
 }
 
 fn text_pieces(list: &str) -> Vec<Vec<u8>> {
-    let mut pieces = vec![];
-    let mut rest = list;
-    while !rest.is_empty() {
-        let mut end = rest.len().min(TEXT_CHUNK_BYTES);
-        while !rest.is_char_boundary(end) {
-            end = end.saturating_sub(1);
+    let mut pieces: Vec<Vec<u8>> = vec![];
+    let mut buf = [0u8; 4];
+    for c in list.chars() {
+        let bytes = c.encode_utf8(&mut buf).as_bytes();
+        match pieces.last_mut() {
+            Some(last) if last.len() + bytes.len() <= TEXT_CHUNK_BYTES => {
+                last.extend_from_slice(bytes)
+            }
+            _ => pieces.push(bytes.to_vec()),
         }
-        let (head, tail) = rest.split_at(end);
-        pieces.push(head.as_bytes().to_vec());
-        rest = tail;
     }
     pieces
 }
@@ -543,9 +534,7 @@ impl DndState {
         if !self.takes_drops() {
             return false;
         }
-        if self.phase == Phase::Hovering {
-            self.offered = p.mimes.clone();
-        }
+        self.offered = p.mimes.clone();
         if self.phase != Phase::Hovering || self.effective().0.is_none() {
             self.leave(out);
             self.reset_drop();

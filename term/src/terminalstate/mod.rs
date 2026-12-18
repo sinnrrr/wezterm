@@ -26,7 +26,7 @@ use wezterm_escape_parser::csi::{
 use wezterm_escape_parser::{OneBased, OperatingSystemCommand, CSI};
 use wezterm_surface::{CursorShape, CursorVisibility, SequenceNo};
 
-mod dnd;
+pub(crate) mod dnd;
 mod image;
 mod iterm;
 mod keyboard;

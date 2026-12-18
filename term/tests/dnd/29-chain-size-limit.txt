@@ -1,0 +1,5 @@
+# The program accepts with a type list of exactly 64 KiB sent in 65 chunks. That is the largest list the terminal takes.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+repeat 64 > \e]72;t=m:o=1:m=1;{1000*a}\e\\
+> \e]72;m=0;{1525*a} text/plain\e\\

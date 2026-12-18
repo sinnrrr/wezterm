@@ -1,11 +1,22 @@
-use crate::dnd::{self, DndHostEvent, DndOutput, DndState};
+use crate::dnd::{DndHostEvent, DndOutput, DndState};
 use crate::{Alert, TerminalState};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use wezterm_escape_parser::dnd::KittyDnd;
 use wezterm_escape_parser::OperatingSystemCommand;
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_enabled(enabled: bool) {
+    ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+pub fn is_enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
 
 const MACHINE_ID_SALT: &[u8] = b"tty-dnd-protocol-machine-id";
 
@@ -30,7 +41,7 @@ pub(crate) fn new_state() -> DndState {
 
 impl TerminalState {
     pub(crate) fn dnd_client_command(&mut self, cmd: KittyDnd) {
-        if !dnd::is_enabled() {
+        if !is_enabled() {
             if self.config.log_unknown_escape_sequences() {
                 log::warn!("Unhandled OSC 72 {}", cmd);
             }
@@ -48,7 +59,7 @@ impl TerminalState {
     }
 
     pub fn dnd_event(&mut self, ev: DndHostEvent) -> bool {
-        if !dnd::is_enabled() {
+        if !is_enabled() {
             return false;
         }
         let mut out = vec![];

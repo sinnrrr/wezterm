@@ -1,0 +1,3 @@
+# The pointer carries type names with an empty name, a control character and a no-break space. They are dropped, only the clean one is offered.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy  text/a\x07b text/b\xc2\xa0c text/plain

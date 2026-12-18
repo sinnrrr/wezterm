@@ -1,0 +1,5 @@
+# The pointer hovers over plain text, the program wants only a file list, and the drop then offers both. The list of the drop counts.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1;text/uri-list\e\\
+drop 2 2 20 20 copy text/plain text/uri-list

@@ -50,6 +50,9 @@ def failed(widget, context, result):
     log("drag-failed", result)
     return False
 
+def end(widget, context):
+    log("drag-end", "succeeded" if Gdk.drag_drop_succeeded(context) else "refused")
+
 GLib.set_prgname("dnd-source")
 window = Gtk.Window(title="dnd-source")
 window.set_default_size(200, 200)
@@ -60,7 +63,7 @@ box.drag_source_add_uri_targets()
 box.connect("drag-begin", begin)
 box.connect("drag-data-get", get)
 box.connect("drag-failed", failed)
-box.connect("drag-end", lambda widget, context: log("drag-end"))
+box.connect("drag-end", end)
 window.add(box)
 window.connect("destroy", Gtk.main_quit)
 window.show_all()
@@ -173,7 +176,7 @@ class Scenario:
                 xdotool("mousemove", x1 + wiggle, y1)
                 return b"accepted" in read(self.source_log)
 
-            wait_for("wezterm to accept the drag", accepted, 10)
+            wait_for("wezterm to accept the drag", accepted)
             self.screenshot("before-release")
         finally:
             xdotool("mouseup", 1)
@@ -181,7 +184,7 @@ class Scenario:
     def check_source(self):
         wait_for("the source to see XdndFinished", lambda: b"drag-end" in read(self.source_log))
         log = read(self.source_log)
-        assert b"drag-failed" not in log, log
+        assert b"drag-end succeeded" in log and b"drag-failed" not in log, log
         assert b"drag-data-get text/uri-list" in log, log
 
     def screenshot(self, name):
@@ -250,6 +253,7 @@ def legacy_paste(scenario, _kitten):
 def main():
     gui, kitten, out = (str(Path(arg).resolve()) for arg in sys.argv[1:])
     failures = []
+    wait_for("the X server", lambda: run("xprop", "-root").returncode == 0)
     with subprocess.Popen(["openbox"]) as manager:
         try:
             wait_for(

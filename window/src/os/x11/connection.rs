@@ -430,6 +430,10 @@ impl ConnectionOps for XConnection {
             }
         }
 
+        for window in self.windows.borrow().values() {
+            window.lock().unwrap().drag_end(None);
+        }
+
         Ok(())
     }
 

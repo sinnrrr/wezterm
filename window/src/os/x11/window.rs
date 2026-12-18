@@ -748,7 +748,7 @@ impl XWindowInner {
         }
     }
 
-    fn drag_end(&mut self, operation: Option<DragOperation>) {
+    pub(crate) fn drag_end(&mut self, operation: Option<DragOperation>) {
         let mut dnd = std::mem::take(&mut self.drag_and_drop);
         dnd.fail_reads();
         if let (Some(srcwin), true) = (dnd.src_window, dnd.dropped) {

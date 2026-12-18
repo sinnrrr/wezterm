@@ -1246,6 +1246,8 @@ fn run() -> anyhow::Result<()> {
         }
     };
 
+    wezterm_term::dnd::set_enabled(true);
+
     match sub {
         SubCommand::Start(start) => {
             log::trace!("Using configuration: {:#?}\nopts: {:#?}", config, opts);

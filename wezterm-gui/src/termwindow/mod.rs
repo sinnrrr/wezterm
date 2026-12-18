@@ -19,6 +19,7 @@ use crate::tabbar::{TabBarItem, TabBarState};
 use crate::termwindow::background::{
     load_background_image, reload_background_image, LoadedBackgroundLayer,
 };
+use crate::termwindow::dnd::{dnd_error, legacy_paste_text, quote_paths, DndAction, DndRouter};
 use crate::termwindow::keyevent::{KeyTableArgs, KeyTableState};
 use crate::termwindow::modal::Modal;
 use crate::termwindow::render::paint::AllowImage;
@@ -66,6 +67,7 @@ use termwiz::surface::SequenceNo;
 use wezterm_dynamic::Value;
 use wezterm_font::FontConfiguration;
 use wezterm_term::color::ColorPalette;
+use wezterm_term::dnd::DndHostEvent;
 use wezterm_term::input::LastMouseClick;
 use wezterm_term::{Alert, Progress, StableRowIndex, TerminalConfiguration, TerminalSize};
 
@@ -73,7 +75,6 @@ pub mod background;
 pub mod box_model;
 pub mod charselect;
 pub mod clipboard;
-#[allow(dead_code)]
 mod dnd;
 pub mod keyevent;
 pub mod modal;
@@ -404,6 +405,7 @@ pub struct TermWindow {
     /// If so, we ignore mouse events until released
     is_click_to_focus_window: bool,
     last_mouse_coords: (usize, i64),
+    dnd: DndRouter,
     window_drag_position: Option<MouseEvent>,
     current_mouse_event: Option<MouseEvent>,
     prev_cursor: PrevCursorPos,
@@ -722,6 +724,7 @@ impl TermWindow {
             right_status: String::new(),
             left_status: String::new(),
             last_mouse_coords: (0, -1),
+            dnd: DndRouter::default(),
             window_drag_position: None,
             current_mouse_event: None,
             current_modifier_and_leds: Default::default(),
@@ -1049,20 +1052,23 @@ impl TermWindow {
                     Some(pane) => pane,
                     None => return Ok(true),
                 };
-                let paths = paths
-                    .iter()
-                    .map(|path| {
-                        self.config
-                            .quote_dropped_files
-                            .escape(&path.to_string_lossy())
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    + " ";
+                let paths = quote_paths(
+                    paths.iter().map(|path| path.to_string_lossy()),
+                    self.config.quote_dropped_files,
+                );
                 pane.send_paste(&paths)?;
                 Ok(true)
             }
-            WindowEvent::Drag(_) => Ok(true),
+            WindowEvent::Drag(ev) => {
+                let hit = self.pane_at(ev.coords);
+                let active = self.get_active_pane_or_overlay().map(|p| p.pane_id());
+                let mux = Mux::get();
+                let actions = self.dnd.on_drag(&ev, hit, active, &mut |id, e| {
+                    mux.get_pane(id).map_or(false, |pane| pane.dnd_event(e))
+                });
+                self.run_dnd_actions(actions, window);
+                Ok(true)
+            }
             WindowEvent::DraggedFile(_) => Ok(true),
         }
     }
@@ -1111,6 +1117,61 @@ impl TermWindow {
     fn do_paint_webgpu_impl(&mut self) -> anyhow::Result<bool> {
         self.paint_impl(&mut RenderFrame::WebGpu);
         Ok(true)
+    }
+
+    fn run_dnd_actions(&mut self, actions: Vec<DndAction>, window: &Window) {
+        for action in actions {
+            match action {
+                DndAction::SetStatus { operation, mimes } => {
+                    window.drag_set_status(operation, mimes);
+                }
+                DndAction::Finish { operation } => {
+                    window.drag_finish(operation);
+                }
+                DndAction::AnswerPane {
+                    pane_id,
+                    serial,
+                    error,
+                } => {
+                    if let Some(pane) = Mux::get().get_pane(pane_id) {
+                        pane.dnd_event(DndHostEvent::Data {
+                            serial,
+                            result: Err(error),
+                        });
+                    }
+                }
+                DndAction::ReadForPane {
+                    pane_id,
+                    serial,
+                    mime,
+                } => {
+                    let future = window.drag_read(mime);
+                    promise::spawn::spawn(async move {
+                        let result = future.await.map_err(|err| dnd_error(&err));
+                        if let Some(pane) = Mux::get().get_pane(pane_id) {
+                            pane.dnd_event(DndHostEvent::Data { serial, result });
+                        }
+                    })
+                    .detach();
+                }
+                DndAction::ReadForPaste { pane_id, mime } => {
+                    let future = window.drag_read(mime.clone());
+                    let window = window.clone();
+                    let quoting = self.config.quote_dropped_files;
+                    promise::spawn::spawn(async move {
+                        let pasted = async {
+                            let data = future.await.ok()?;
+                            let text = legacy_paste_text(&mime, &data, quoting)?;
+                            let pane = Mux::get().get_pane(pane_id)?;
+                            pane.send_paste(&text).ok()
+                        }
+                        .await;
+                        window.drag_finish(pasted.map(|_| DragOperation::Copy));
+                    })
+                    .detach();
+                }
+            }
+        }
     }
 
     fn dispatch_notif(&mut self, notif: TermWindowNotif, window: &Window) -> anyhow::Result<()> {
@@ -1223,9 +1284,19 @@ impl TermWindow {
                     self.update_title();
                 }
                 MuxNotification::Alert {
-                    alert: Alert::Dnd(_),
-                    ..
-                } => {}
+                    alert: Alert::Dnd(alert),
+                    pane_id,
+                } => {
+                    if !self.window_contains_pane(pane_id) {
+                        return Ok(());
+                    }
+                    let actions = self.dnd.on_alert(pane_id, alert);
+                    self.run_dnd_actions(actions, window);
+                }
+                MuxNotification::PaneRemoved(pane_id) => {
+                    let actions = self.dnd.on_pane_removed(pane_id);
+                    self.run_dnd_actions(actions, window);
+                }
                 MuxNotification::Alert {
                     alert: Alert::PaletteChanged,
                     pane_id,
@@ -1322,7 +1393,6 @@ impl TermWindow {
                 }
                 MuxNotification::PaneAdded(_)
                 | MuxNotification::WorkspaceRenamed { .. }
-                | MuxNotification::PaneRemoved(_)
                 | MuxNotification::WindowWorkspaceChanged(_)
                 | MuxNotification::ActiveWorkspaceChanged(_)
                 | MuxNotification::Empty

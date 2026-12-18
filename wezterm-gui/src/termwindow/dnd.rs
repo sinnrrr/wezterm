@@ -2,7 +2,7 @@ use config::DroppedFileQuoting;
 use mux::pane::PaneId;
 use url::Url;
 use wezterm_term::dnd::{DndAlert, DndError, DndHostEvent, DndOperation, DndOperations};
-use window::{DragEvent, DragEventKind, DragOperation, DragOperations};
+use window::{DragDataError, DragEvent, DragEventKind, DragOperation, DragOperations};
 
 const LEGACY_MIMES: [&str; 6] = [
     "text/uri-list",
@@ -239,6 +239,15 @@ impl DndRouter {
             operation: status.0,
             mimes: status.1,
         }]
+    }
+}
+
+pub fn dnd_error(err: &anyhow::Error) -> DndError {
+    match err.downcast_ref::<DragDataError>() {
+        Some(DragDataError::NotFound) => DndError::NotFound,
+        Some(DragDataError::TooBig) => DndError::TooBig,
+        Some(DragDataError::NoDrop) => DndError::Invalid,
+        Some(DragDataError::Io) | None => DndError::Io,
     }
 }
 

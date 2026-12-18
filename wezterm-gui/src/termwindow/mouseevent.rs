@@ -1,4 +1,5 @@
 use crate::tabbar::TabBarItem;
+use crate::termwindow::dnd::{pane_index_at, PaneHit, PaneRect};
 use crate::termwindow::{
     GuiWin, MouseCapture, PositionedSplit, ScrollHit, TermWindowNotif, UIItem, UIItemType, TMB,
 };
@@ -58,15 +59,7 @@ impl super::TermWindow {
         }
     }
 
-    pub fn mouse_event_impl(&mut self, event: MouseEvent, context: &dyn WindowOps) {
-        log::trace!("{:?}", event);
-        let pane = match self.get_active_pane_or_overlay() {
-            Some(pane) => pane,
-            None => return,
-        };
-
-        self.current_mouse_event.replace(event.clone());
-
+    pub(crate) fn terminal_origin_px(&self) -> (isize, isize) {
         let border = self.get_os_border();
 
         let first_line_offset = if self.show_tab_bar && !self.config.tab_bar_at_bottom {
@@ -77,19 +70,60 @@ impl super::TermWindow {
 
         let (padding_left, padding_top) = self.padding_left_top();
 
-        let y = (event
-            .coords
-            .y
-            .sub(padding_top as isize)
-            .sub(first_line_offset)
-            .max(0)
-            / self.render_metrics.cell_size.height) as i64;
+        (
+            (padding_left + border.left.get() as f32) as isize,
+            padding_top as isize + first_line_offset,
+        )
+    }
 
-        let x = (event
-            .coords
-            .x
-            .sub((padding_left + border.left.get() as f32) as isize)
-            .max(0) as f32)
+    pub(crate) fn pane_at(&self, coords: ::window::Point) -> Option<PaneHit> {
+        let (origin_x, origin_y) = self.terminal_origin_px();
+        let px = coords.x - origin_x;
+        let py = coords.y - origin_y;
+        if px < 0 || py < 0 {
+            return None;
+        }
+        let cell_width = self.render_metrics.cell_size.width;
+        let cell_height = self.render_metrics.cell_size.height;
+        let column = (px / cell_width) as usize;
+        let row = py / cell_height;
+
+        let panes = self.get_panes_to_render();
+        let rects: Vec<PaneRect> = panes
+            .iter()
+            .map(|pos| PaneRect {
+                pane_id: pos.pane.pane_id(),
+                left: pos.left,
+                top: pos.top,
+                width: pos.width,
+                height: pos.height,
+            })
+            .collect();
+        let index = pane_index_at(&rects, column, row as i64)?;
+        let pos = &panes[index];
+        Some(PaneHit {
+            pane_id: rects[index].pane_id,
+            x: (column - pos.left) as i32,
+            y: (row - pos.top as isize) as i32,
+            px: (px - pos.left as isize * cell_width) as i32,
+            py: (py - pos.top as isize * cell_height) as i32,
+        })
+    }
+
+    pub fn mouse_event_impl(&mut self, event: MouseEvent, context: &dyn WindowOps) {
+        log::trace!("{:?}", event);
+        let pane = match self.get_active_pane_or_overlay() {
+            Some(pane) => pane,
+            None => return,
+        };
+
+        self.current_mouse_event.replace(event.clone());
+
+        let (origin_x, origin_y) = self.terminal_origin_px();
+
+        let y = (event.coords.y.sub(origin_y).max(0) / self.render_metrics.cell_size.height) as i64;
+
+        let x = (event.coords.x.sub(origin_x).max(0) as f32)
             / self.render_metrics.cell_size.width as f32;
         let x = if !pane.is_mouse_grabbed() {
             // Round the x coordinate so that we're a bit more forgiving of
@@ -100,19 +134,12 @@ impl super::TermWindow {
         }
         .trunc() as usize;
 
-        let mut y_pixel_offset = event
-            .coords
-            .y
-            .sub(padding_top as isize)
-            .sub(first_line_offset);
+        let mut y_pixel_offset = event.coords.y.sub(origin_y);
         if y > 0 {
             y_pixel_offset = y_pixel_offset.max(0) % self.render_metrics.cell_size.height;
         }
 
-        let mut x_pixel_offset = event
-            .coords
-            .x
-            .sub((padding_left + border.left.get() as f32) as isize);
+        let mut x_pixel_offset = event.coords.x.sub(origin_x);
         if x > 0 {
             x_pixel_offset = x_pixel_offset.max(0) % self.render_metrics.cell_size.width;
         }

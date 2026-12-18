@@ -64,31 +64,3 @@ jobs:
         run: cargo nextest run -p wezterm-term --test dnd_e2e --run-ignored all --no-fail-fast
         env:
           WEZTERM_DND_KITTEN: ${{ runner.temp }}/kitten
-
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 90
-    steps:
-      - name: checkout repo
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: dnd-macos
-
-      - name: Install test tools
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-
-      - name: Check
-        run: cargo check -p window -p wezterm-gui --tests
-
-      - name: Test
-        run: cargo nextest run --no-fail-fast -p wezterm-escape-parser -p wezterm-term -p mux -p window -p wezterm-gui

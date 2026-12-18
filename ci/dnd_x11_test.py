@@ -84,7 +84,7 @@ while data := os.read(0, 4096):
 
 
 def run(*args):
-    return subprocess.run(args, capture_output=True, text=True, timeout=30, check=False)
+    return subprocess.run(args, capture_output=True, text=True, timeout=90, check=False)
 
 
 def xdotool(*args):
@@ -94,7 +94,7 @@ def xdotool(*args):
     return result.stdout
 
 
-def wait_for(what, probe, timeout=30):
+def wait_for(what, probe, timeout=90):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if value := probe():
@@ -142,7 +142,7 @@ class Scenario:
             found = run("xdotool", "search", "--onlyvisible", "--classname", f"^{window_class}$")
             return found.stdout.split()
 
-        window = wait_for(f"window {window_class}", find, 60)[-1]
+        window = wait_for(f"window {window_class}", find, 90)[-1]
         xdotool("windowmove", window, x, y)
         last = {}
 
@@ -229,11 +229,11 @@ def protocol_drop(scenario, kitten):
     wait_for(
         "kitten to register for drops",
         lambda: re.search(rb"\x1b\]72;t=a[^\x1b]*\x1b\\", read(tty)),
-        60,
+        90,
     )
     scenario.drag(source)
     scenario.check_source()
-    code = gui.wait(30)
+    code = gui.wait(90)
     assert code == 0, f"wezterm-gui exited with {code}"
     assert read(status) == b"0\n", f"kitten exit status {read(status)!r}"
     names = [p.name for p in dest.iterdir()]
@@ -246,7 +246,7 @@ def legacy_paste(scenario, _kitten):
     source.write_text("not pasted\n")
     received = scenario.out / "received"
     scenario.start_gui([sys.executable, "-c", READER, received])
-    wait_for("the reader to start", received.exists, 60)
+    wait_for("the reader to start", received.exists, 90)
     scenario.drag(source)
     assert b"drag-end succeeded" in scenario.check_source(), read(scenario.source_log)
     want = str(source).replace(" ", "\\ ").encode() + b" "

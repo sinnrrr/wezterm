@@ -30,6 +30,14 @@ pub fn pane_index_at(panes: &[PaneRect], column: usize, row: i64) -> Option<usiz
     })
 }
 
+pub fn cell_in_pane(pane: &PaneRect, column: usize, row: i64) -> (i32, i32) {
+    let x = column
+        .saturating_sub(pane.left)
+        .min(pane.width.saturating_sub(1));
+    let y = (row - pane.top as i64).clamp(0, pane.height.saturating_sub(1) as i64);
+    (x as i32, y as i32)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaneHit {
     pub pane_id: PaneId,
@@ -440,6 +448,21 @@ mod tests {
         }
         let touching = [rect(1, 0, 0, 40, 24), rect(2, 40, 0, 40, 24)];
         assert_eq!(pane_index_at(&touching, 40, 3), Some(0));
+    }
+
+    #[test]
+    fn cell_in_pane_cases() {
+        let pane = rect(1, 41, 2, 39, 24);
+        let cases = [
+            (41, 2, (0, 0)),
+            (50, 10, (9, 8)),
+            (79, 25, (38, 23)),
+            (80, 26, (38, 23)),
+            (80, 2, (38, 0)),
+        ];
+        for (column, row, want) in cases {
+            assert_eq!(cell_in_pane(&pane, column, row), want, "{column},{row}");
+        }
     }
 
     #[test]

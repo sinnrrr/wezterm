@@ -1,5 +1,5 @@
 use crate::tabbar::TabBarItem;
-use crate::termwindow::dnd::{pane_index_at, PaneHit, PaneRect};
+use crate::termwindow::dnd::{cell_in_pane, pane_index_at, PaneHit, PaneRect};
 use crate::termwindow::{
     GuiWin, MouseCapture, PositionedSplit, ScrollHit, TermWindowNotif, UIItem, UIItemType, TMB,
 };
@@ -101,10 +101,11 @@ impl super::TermWindow {
             .collect();
         let index = pane_index_at(&rects, column, row as i64)?;
         let pos = &panes[index];
+        let (x, y) = cell_in_pane(&rects[index], column, row as i64);
         Some(PaneHit {
             pane_id: rects[index].pane_id,
-            x: (column - pos.left) as i32,
-            y: (row - pos.top as isize) as i32,
+            x,
+            y,
             px: (px - pos.left as isize * cell_width) as i32,
             py: (py - pos.top as isize * cell_height) as i32,
         })

@@ -438,6 +438,9 @@ impl DndState {
     fn request(&mut self, cmd: &KittyDnd, out: &mut Vec<DndOutput>) {
         let dropped = self.phase == Phase::Dropped;
         let (x, y, py) = (cmd.x, cmd.y, cmd.py);
+        if x == 0 && y == 0 && py != 0 {
+            return;
+        }
         if y != 0 || py != 0 {
             let name = if dropped { "EINVAL" } else { "EPERM" };
             return self.error(out, x, y, py, name);

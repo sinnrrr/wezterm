@@ -9,6 +9,5 @@
 > \e]72;t=q:i=-1\e\\
 > \e]72;t=q:m=2\e\\
 > \e]72;;;;;;\e\\
-# design expects no reply here: an OSC cut at the 64 field limit must be refused (fail closed). It is answered.
 > \e]72;t=q:i=5{70*;}\e\\
 > \e]72;t=q:i=4\e\\

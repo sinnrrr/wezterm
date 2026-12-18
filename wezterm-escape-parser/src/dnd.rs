@@ -53,7 +53,7 @@ fn parse_i32(value: &[u8]) -> Result<i32> {
 impl KittyDnd {
     pub fn parse(fields: &[&[u8]]) -> Result<Self> {
         ensure!(
-            fields.len() < MAX_OSC_FIELDS,
+            fields.len() + 1 < MAX_OSC_FIELDS,
             "OSC 72 may have been truncated"
         );
         let mut dnd = Self::default();

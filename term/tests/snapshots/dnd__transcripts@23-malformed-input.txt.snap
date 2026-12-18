@@ -20,8 +20,7 @@ input_file: term/tests/dnd/23-malformed-input.txt
 > \e]72;t=q:m=2\e\\
   (not an OSC 72 command)
 > \e]72;;;;;;\e\\
-# design expects no reply here: an OSC cut at the 64 field limit must be refused (fail closed). It is answered.
 > \e]72;t=q:i=5{70*;}\e\\
-  reply \e]72;t=q:i=5\e\\
+  (not an OSC 72 command)
 > \e]72;t=q:i=4\e\\
   reply \e]72;t=q:i=4\e\\

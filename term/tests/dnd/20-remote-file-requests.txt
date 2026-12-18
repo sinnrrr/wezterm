@@ -1,4 +1,4 @@
-# Per-file and directory requests (y or Y keys) are for remote clients and are not supported: EPERM before the drop, EINVAL after it. A bare Y=2 closes a directory handle, kitty answers that with nothing, here it gets an error too.
+# Per-file and directory requests (y or Y keys) are for remote clients and are not supported: EPERM before the drop, EINVAL after it. A bare Y=2 closes a directory handle, kitty answers that with nothing, so does the terminal.
 > \e]72;t=a\e\\
 motion 2 2 20 20 copy text/uri-list
 > \e]72;t=m:o=1\e\\

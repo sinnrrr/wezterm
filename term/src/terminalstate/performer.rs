@@ -720,6 +720,7 @@ impl<'a> Performer<'a> {
                 self.suppress_initial_title_change = false;
                 self.accumulating_title.take();
                 self.progress = Progress::default();
+                self.dnd_reset();
 
                 self.screen.full_reset();
                 self.screen.activate_alt_screen(seqno);
@@ -773,11 +774,7 @@ impl<'a> Performer<'a> {
             OperatingSystemCommand::SetHyperlink(link) => {
                 self.set_hyperlink(link);
             }
-            OperatingSystemCommand::KittyDnd(dnd) => {
-                if self.config.log_unknown_escape_sequences() {
-                    log::warn!("Unhandled OSC 72 {}", dnd);
-                }
-            }
+            OperatingSystemCommand::KittyDnd(dnd) => self.dnd_client_command(dnd),
             OperatingSystemCommand::Unspecified(unspec) => {
                 if self.config.log_unknown_escape_sequences() {
                     let mut output = String::new();

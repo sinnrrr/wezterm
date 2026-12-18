@@ -71,6 +71,8 @@ pub enum Alert {
     OutputSinceFocusLost,
     /// A change to the progress bar state
     Progress(Progress),
+    /// Kitty drag and drop protocol activity for the GUI to act on
+    Dnd(crate::dnd::DndAlert),
 }
 
 pub trait AlertHandler: Send + Sync {

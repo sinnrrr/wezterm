@@ -26,6 +26,7 @@ use wezterm_escape_parser::csi::{
 use wezterm_escape_parser::{OneBased, OperatingSystemCommand, CSI};
 use wezterm_surface::{CursorShape, CursorVisibility, SequenceNo};
 
+mod dnd;
 mod image;
 mod iterm;
 mod keyboard;
@@ -375,6 +376,7 @@ pub struct TerminalState {
     user_vars: HashMap<String, String>,
 
     kitty_img: KittyImageState,
+    dnd: crate::dnd::DndState,
     seqno: SequenceNo,
 
     /// The unicode version that is in effect
@@ -583,6 +585,7 @@ impl TerminalState {
             image_cache: lru::LruCache::new(NonZeroUsize::new(16).unwrap()),
             user_vars: HashMap::new(),
             kitty_img: Default::default(),
+            dnd: dnd::new_state(),
             seqno,
             unicode_version,
             unicode_version_stack: vec![],

@@ -14,20 +14,24 @@ use_serde = ["termwiz/use_serde", "wezterm-cell/use_serde", "wezterm-escape-pars
 
 [dependencies]
 anyhow.workspace = true
+base64 = {workspace = true, features = ["std"]}
 bitflags.workspace = true
 csscolorparser.workspace = true
 downcast-rs.workspace = true
 finl_unicode.workspace = true
 hex.workspace = true
+hmac.workspace = true
 humansize.workspace = true
 image.workspace = true
 lazy_static.workspace = true
 log.workspace = true
 lru.workspace = true
+machine-uid.workspace = true
 miniz_oxide.workspace = true
 num-traits.workspace = true
 ordered-float.workspace = true
 serde = {workspace=true, features = ["rc"]}
+sha2.workspace = true
 terminfo.workspace = true
 unicode-normalization.workspace = true
 url.workspace = true

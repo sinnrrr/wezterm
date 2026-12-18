@@ -3,10 +3,12 @@ source: term/tests/dnd.rs
 expression: "transcript(&std::fs::read_to_string(path).unwrap())"
 input_file: term/tests/dnd/04-client-id-echoed.txt
 ---
-# A terminal multiplexer registers with id 42. Every reply the pane sends back carries that id.
+# A terminal multiplexer registers with id 42. Every reply the pane sends back carries that id, except a query answer, which repeats the id of its own question.
 > \e]72;t=a:i=42\e\\
-> \e]72;t=q:i=42\e\\
-  reply \e]72;t=q:i=42\e\\
+> \e]72;t=q\e\\
+  reply \e]72;t=q\e\\
+> \e]72;t=q:i=7\e\\
+  reply \e]72;t=q:i=7\e\\
 motion 4 2 40 20 copy text/plain text/uri-list
   reply \e]72;t=m:x=4:y=2:X=40:Y=20:o=1:i=42:m=0;text/plain text/uri-list\e\\
   -> true

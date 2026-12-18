@@ -1,0 +1,9 @@
+# Some desktops send a leave right after the drop. It must not cancel the transfer.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+leave
+data 1 text still served
+> \e]72;t=r:o=1\e\\

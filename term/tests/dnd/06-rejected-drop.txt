@@ -7,3 +7,5 @@ motion 2 2 20 20 copy text/plain
 > \e]72;t=m:o=1\e\\
 > \e]72;t=m:o=0\e\\
 drop 2 2 20 20 copy text/plain
+# And a drop with no hover at all.
+drop 2 2 20 20 copy text/plain

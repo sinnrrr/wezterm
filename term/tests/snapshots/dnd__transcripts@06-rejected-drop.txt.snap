@@ -24,3 +24,7 @@ drop 2 2 20 20 copy text/plain
   reply \e]72;t=m:x=-1:y=-1\e\\
   alert Finish { operation: None }
   -> true
+# And a drop with no hover at all.
+drop 2 2 20 20 copy text/plain
+  alert Finish { operation: None }
+  -> true

@@ -18,6 +18,50 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  x11:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo -E env CI=yes "PATH=$PATH" ./get-deps
+          sudo apt-get install -y xvfb xdotool openbox x11-utils imagemagick python3-gi gir1.2-gtk-3.0 libgl1-mesa-dri
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: dnd-x11
+          cache-on-failure: true
+
+      - name: Fetch kitten
+        run: |
+          curl -fL -o "$RUNNER_TEMP/kitten" https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitten-linux-amd64
+          echo "086a767464c1cbbbe93ed0fcd656047d9771fb6b79d30cd00f5a81f8d2525d1d  $RUNNER_TEMP/kitten" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kitten"
+
+      - name: Build
+        run: cargo build -p wezterm-gui
+
+      - name: Drag and drop
+        timeout-minutes: 10
+        run: xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 -u ci/dnd_x11_test.py target/debug/wezterm-gui "$RUNNER_TEMP/kitten" "$RUNNER_TEMP/dnd-x11"
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dnd-x11
+          path: ${{ runner.temp }}/dnd-x11
+
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

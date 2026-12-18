@@ -3372,7 +3372,15 @@ impl WindowView {
                 }
                 let mut list = String::new();
                 for i in 0..urls.count() {
-                    let url: id = msg_send![urls.objectAtIndex(i), absoluteString];
+                    let mut url = urls.objectAtIndex(i);
+                    let is_file: BOOL = msg_send![url, isFileURL];
+                    if from_yes_no(is_file) {
+                        let path_url: id = msg_send![url, filePathURL];
+                        if !path_url.is_null() {
+                            url = path_url;
+                        }
+                    }
+                    let url: id = msg_send![url, absoluteString];
                     if let Some(url) = ns_to_string(url) {
                         list.push_str(&url);
                         list.push_str("\r\n");

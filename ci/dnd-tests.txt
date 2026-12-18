@@ -117,12 +117,15 @@ wezterm-gui::bin/wezterm-gui quad::size
 wezterm-gui::bin/wezterm-gui shapecache::test::bench_shaping
 wezterm-gui::bin/wezterm-gui shapecache::test::ligatures_fira
 wezterm-gui::bin/wezterm-gui shapecache::test::ligatures_jetbrains
+wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::cell_in_pane_cases
+wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::dnd_error_cases
 wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::legacy_mime_order
 wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::legacy_paste_text_cases
 wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::pane_index_at_cases
 wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::router_hover_and_status
 wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::router_legacy_drop
 wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::router_protocol_drop
+wezterm-gui::bin/wezterm-gui termwindow::dnd::tests::router_stale_ticket
 wezterm-gui::bin/wezterm-gui termwindow::webgpu::tests::clamps_both_dimensions
 wezterm-gui::bin/wezterm-gui termwindow::webgpu::tests::clamps_height_exceeding_max
 wezterm-gui::bin/wezterm-gui termwindow::webgpu::tests::clamps_width_exceeding_max
@@ -203,6 +206,7 @@ wezterm-term::dnd_e2e kitten_uri_list_drop
 wezterm-term::dnd_e2e shell_support_query
 wezterm-term::dnd_e2e terminal_reset_unregisters_client
 window os::wayland::drag_and_drop::test::drag_actions
+window os::wayland::drag_and_drop::test::finish_only_when_negotiated
 window os::x11::cursor::cursor_icons_use_x11_cursor_glyphs
 window os::x11::window::test::xdnd_types_and_actions
 window os::x11::xsettings::test::test_parse_xsettings

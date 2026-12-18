@@ -26,7 +26,6 @@ image.workspace = true
 lazy_static.workspace = true
 log.workspace = true
 lru.workspace = true
-machine-uid.workspace = true
 miniz_oxide.workspace = true
 num-traits.workspace = true
 ordered-float.workspace = true
@@ -40,6 +39,9 @@ wezterm-dynamic = {workspace = true, features=["std"]}
 wezterm-cell = {workspace = true, features=["std", "use_image"]}
 wezterm-escape-parser = {workspace = true, features=["std", "use_image"]}
 wezterm-surface = {workspace = true, features=["std", "appdata", "use_image"]}
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+machine-uid.workspace = true
 
 [dev-dependencies]
 env_logger.workspace = true

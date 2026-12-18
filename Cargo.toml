@@ -178,7 +178,7 @@ proc-macro2 = "1.0"
 procinfo = { path = "procinfo" }
 procinfo-funcs = { path = "lua-api-crates/procinfo-funcs" }
 promise = { path = "promise" }
-proptest = "1"
+proptest = {version="1", default-features=false, features=["std"]}
 quote = "1.0.2"
 rangeset = { path = "rangeset" }
 ratelim= { path = "ratelim" }

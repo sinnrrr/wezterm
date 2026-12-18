@@ -2411,7 +2411,6 @@ fn permitted_operation(
 ) -> Option<DragOperation> {
     operation.map(|operation| match operation {
         DragOperation::Move if allowed.mov => DragOperation::Move,
-        DragOperation::Copy if allowed.mov && !allowed.copy => DragOperation::Move,
         _ => DragOperation::Copy,
     })
 }
@@ -2473,7 +2472,7 @@ mod test {
             (&[], (true, false), [None, c, c]),
             (&[private], (true, false), [None, c, c]),
             (&[copy], (true, false), [None, c, c]),
-            (&[mov], (false, true), [None, m, m]),
+            (&[mov], (false, true), [None, c, m]),
             (&[copy, mov], (true, true), [None, c, m]),
             (&[ask], (true, true), [None, c, m]),
         ];

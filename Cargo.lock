@@ -7822,7 +7822,6 @@ dependencies = [
  "smithay-client-toolkit",
  "thiserror 2.0.20",
  "tiny-skia",
- "url",
  "wayland-backend",
  "wayland-client",
  "wayland-egl",

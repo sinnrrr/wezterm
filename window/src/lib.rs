@@ -7,7 +7,6 @@ use std::any::Any;
 use std::path::PathBuf;
 use std::rc::Rc;
 use thiserror::Error;
-use url::Url;
 pub mod bitmaps;
 pub use wezterm_color_types as color;
 mod configuration;
@@ -236,17 +235,8 @@ pub enum WindowEvent {
 
     Notification(Box<dyn Any + Send + Sync>),
 
-    // Called when the files are being dragged into the window
-    DraggedFile(Vec<PathBuf>),
-
     // Called when the files are dropped into the window
     DroppedFile(Vec<PathBuf>),
-
-    // Called when urls are dropped into the window
-    DroppedUrl(Vec<Url>),
-
-    // Called when text is dropped into the window
-    DroppedString(String),
 
     /// Called by menubar dispatching stuff on some systems
     PerformKeyAssignment(config::keyassignment::KeyAssignment),

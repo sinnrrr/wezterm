@@ -84,10 +84,7 @@ impl MyWindow {
             | WindowEvent::Notification(_)
             | WindowEvent::FocusChanged(_)
             | WindowEvent::Drag(_)
-            | WindowEvent::DraggedFile(_)
             | WindowEvent::DroppedFile(_)
-            | WindowEvent::DroppedUrl(_)
-            | WindowEvent::DroppedString(_)
             | WindowEvent::PerformKeyAssignment(_)
             | WindowEvent::MouseLeave
             | WindowEvent::SetInnerSizeCompleted => {}

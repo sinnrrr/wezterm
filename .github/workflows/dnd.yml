@@ -1,0 +1,81 @@
+name: dnd
+
+on:
+  push:
+    branches:
+      - "feat/kitty-dnd-**"
+  workflow_dispatch:
+
+concurrency:
+  group: dnd-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install system deps
+        run: sudo -E env CI=yes "PATH=$PATH" ./get-deps
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: dnd-linux
+
+      - name: Install test tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-insta
+
+      - name: Check workspace
+        run: cargo check --workspace --tests
+
+      - name: Test
+        run: cargo nextest run --no-fail-fast -p wezterm-escape-parser -p wezterm-term -p mux -p window -p wezterm-gui
+
+      - name: Snapshot guard
+        run: cargo insta test -p wezterm-term --test dnd --check --unreferenced reject
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: dnd-macos
+
+      - name: Install test tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Check
+        run: cargo check -p window -p wezterm-gui --tests
+
+      - name: Test
+        run: cargo nextest run --no-fail-fast -p wezterm-escape-parser -p wezterm-term -p mux -p window -p wezterm-gui

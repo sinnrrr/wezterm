@@ -1,0 +1,11 @@
+# Each way the OS can fail to read the dropped data is reported to the program under its own error name.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+repeat 5 > \e]72;t=r:x=1\e\\
+data 1 error NotFound
+data 2 error PermissionDenied
+data 3 error Io
+data 4 error TooBig
+data 5 error Invalid

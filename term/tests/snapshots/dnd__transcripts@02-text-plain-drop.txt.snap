@@ -1,0 +1,24 @@
+---
+source: term/tests/dnd.rs
+expression: "transcript(&std::fs::read_to_string(path).unwrap())"
+input_file: term/tests/dnd/02-text-plain-drop.txt
+---
+# A user drags selected text into a program that saves text/plain. Only text/plain is accepted.
+> \e]72;t=a:m=0;text/plain text/uri-list\e\\
+> \e]72;t=a:x=1:m=0;1:local\e\\
+motion 10 5 85 110 copy text/plain
+  reply \e]72;t=m:x=10:y=5:X=85:Y=110:o=1:m=0;text/plain\e\\
+  -> true
+> \e]72;t=m:o=1:m=0;text/plain\e\\
+  alert Status { operation: Some(Copy), mimes: ["text/plain"] }
+drop 10 5 85 110 copy text/plain
+  reply \e]72;t=M:x=10:y=5:X=85:Y=110:o=1:m=0;text/plain\e\\
+  -> true
+> \e]72;t=r:x=1\e\\
+  alert ReadData { serial: 1, mime: "text/plain" }
+data 1 text hello world
+  reply \e]72;t=r:x=1:m=0;aGVsbG8gd29ybGQ\e\\
+  reply \e]72;t=r:x=1\e\\
+  -> true
+> \e]72;t=r:o=1\e\\
+  alert Finish { operation: Some(Copy) }

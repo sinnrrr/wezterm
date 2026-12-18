@@ -1,0 +1,10 @@
+# A bad request and a failed read each get their error, and the next request is still served.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=99\e\\
+> \e]72;t=r:x=1\e\\
+data 1 error Io
+> \e]72;t=r:x=1\e\\
+data 2 text second try works

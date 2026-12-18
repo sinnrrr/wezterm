@@ -1,0 +1,14 @@
+# Broken or unknown OSC 72 input is ignored: no reply, no side effect. A good query at the end proves the pane is still fine.
+> \e]72;t=a\e\\
+> \e]72;t=q:z=1\e\\
+> \e]72;t=z\e\\
+> \e]72;i=3\e\\
+> \e]72;\e\\
+> \e]72;t=q:i=99999999999\e\\
+> \e]72;t=q:x=2147483648\e\\
+> \e]72;t=q:i=-1\e\\
+> \e]72;t=q:m=2\e\\
+> \e]72;;;;;;\e\\
+# design expects no reply here: an OSC cut at the 64 field limit must be refused (fail closed). It is answered.
+> \e]72;t=q:i=5{70*;}\e\\
+> \e]72;t=q:i=4\e\\

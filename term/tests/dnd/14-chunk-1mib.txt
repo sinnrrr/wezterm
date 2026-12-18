@@ -1,0 +1,7 @@
+# One mebibyte of data. Long runs of identical-shaped replies are summarised by a hash, the last piece and the end marker stay visible.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+data 1 pattern 1048576

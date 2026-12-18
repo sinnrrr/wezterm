@@ -1,0 +1,8 @@
+# The pointer jitters without moving. The same event is not sent twice, any real change is.
+> \e]72;t=a\e\\
+motion 4 4 40 40 copy text/plain
+motion 4 4 40 40 copy text/plain
+motion 5 4 50 40 copy text/plain
+motion 5 4 50 40 copy+move text/plain
+motion 5 4 50 40 copy+move text/plain text/uri-list
+motion 5 4 50 40 copy+move text/plain text/uri-list

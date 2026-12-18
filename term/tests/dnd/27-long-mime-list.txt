@@ -1,0 +1,3 @@
+# The pointer carries two very long type names. The list does not fit one 4096 byte message, so it goes out in two pieces (m=1, then m=0).
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/{3000*a} text/{1500*b}

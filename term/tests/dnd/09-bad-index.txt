@@ -1,0 +1,11 @@
+# After a drop with two types the program asks for numbers that do not exist. Each gets ENOENT at once. Index 0 is not an index, it is the finish message.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain text/uri-list
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain text/uri-list
+> \e]72;t=r:x=-1\e\\
+> \e]72;t=r:x=3\e\\
+> \e]72;t=r:x=2147483647\e\\
+> \e]72;t=r:x=2\e\\
+data 1 text file:///tmp/b
+> \e]72;t=r:x=0\e\\

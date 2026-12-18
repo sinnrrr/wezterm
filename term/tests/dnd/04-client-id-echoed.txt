@@ -1,0 +1,12 @@
+# A terminal multiplexer registers with id 42. Every reply the pane sends back carries that id.
+> \e]72;t=a:i=42\e\\
+> \e]72;t=q:i=42\e\\
+motion 4 2 40 20 copy text/plain text/uri-list
+leave
+motion 4 2 40 20 copy text/plain text/uri-list
+> \e]72;t=m:o=1\e\\
+drop 4 2 40 20 copy text/plain text/uri-list
+> \e]72;t=r:x=2\e\\
+data 1 text file:///tmp/a
+> \e]72;t=r:x=9\e\\
+> \e]72;t=r:o=1\e\\

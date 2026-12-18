@@ -1,0 +1,9 @@
+# The program never accepted what is being dragged over it. Dropping there ends the OS drop and sends no drop message to the program.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+drop 2 2 20 20 copy text/plain
+# Same when the program accepts first and then changes its mind.
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+> \e]72;t=m:o=0\e\\
+drop 2 2 20 20 copy text/plain

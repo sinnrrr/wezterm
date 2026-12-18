@@ -1,0 +1,10 @@
+# The terminal is reset in the middle of a transfer. The OS drop ends and the program is forgotten.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+reset
+data 1 text late answer
+motion 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\

@@ -1,0 +1,13 @@
+# A drop is abandoned while the OS is still reading. The late answer must not leak into the next drop.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+> \e]72;t=r\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+data 1 text from the old drop
+data 2 text from the new drop

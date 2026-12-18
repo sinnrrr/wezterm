@@ -1,0 +1,37 @@
+---
+source: term/tests/dnd.rs
+expression: "transcript(&std::fs::read_to_string(path).unwrap())"
+input_file: term/tests/dnd/03-finish-operations.txt
+---
+# A program accepts a drop as a move, then as a copy, then gives up. Its finish message tells the OS what really happened.
+> \e]72;t=a\e\\
+motion 1 1 10 10 copy+move text/plain
+  reply \e]72;t=m:x=1:y=1:X=10:Y=10:o=3:m=0;text/plain\e\\
+  -> true
+> \e]72;t=m:o=2\e\\
+  alert Status { operation: Some(Move), mimes: ["text/plain"] }
+drop 1 1 10 10 copy+move text/plain
+  reply \e]72;t=M:x=1:y=1:X=10:Y=10:o=3:m=0;text/plain\e\\
+  -> true
+> \e]72;t=r:o=2\e\\
+  alert Finish { operation: Some(Move) }
+motion 1 1 10 10 copy+move text/plain
+  reply \e]72;t=m:x=1:y=1:X=10:Y=10:o=3:m=0;text/plain\e\\
+  -> true
+> \e]72;t=m:o=1\e\\
+  alert Status { operation: Some(Copy), mimes: ["text/plain"] }
+drop 1 1 10 10 copy+move text/plain
+  reply \e]72;t=M:x=1:y=1:X=10:Y=10:o=3:m=0;text/plain\e\\
+  -> true
+> \e]72;t=r:o=1\e\\
+  alert Finish { operation: Some(Copy) }
+motion 1 1 10 10 copy+move text/plain
+  reply \e]72;t=m:x=1:y=1:X=10:Y=10:o=3:m=0;text/plain\e\\
+  -> true
+> \e]72;t=m:o=1\e\\
+  alert Status { operation: Some(Copy), mimes: ["text/plain"] }
+drop 1 1 10 10 copy+move text/plain
+  reply \e]72;t=M:x=1:y=1:X=10:Y=10:o=3:m=0;text/plain\e\\
+  -> true
+> \e]72;t=r\e\\
+  alert Finish { operation: None }

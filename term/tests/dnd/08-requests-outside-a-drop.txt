@@ -1,0 +1,13 @@
+# A program asks for data while the pointer is only hovering, or after the drag left. It is refused without breaking the session, and a later real drop still works.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+> \e]72;t=r:x=1\e\\
+leave
+> \e]72;t=r:x=1\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+data 1 text now it works
+> \e]72;t=r:o=1\e\\

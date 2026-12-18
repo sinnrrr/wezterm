@@ -1,0 +1,8 @@
+# A program that sends 129 requests without waiting gets EMFILE on the last one and the drop is ended.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+repeat 129 > \e]72;t=r:x=1\e\\
+> \e]72;t=r:x=1\e\\
+data 1 text too late

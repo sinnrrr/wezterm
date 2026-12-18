@@ -1,0 +1,11 @@
+# The program asks for three things at once. They are answered strictly in order and only the first is handed to the OS until it is answered.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain text/uri-list
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain text/uri-list
+> \e]72;t=r:x=2\e\\
+> \e]72;t=r:x=1\e\\
+> \e]72;t=r:x=2\e\\
+data 1 text first
+data 2 text second
+data 3 text third

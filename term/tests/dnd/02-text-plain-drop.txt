@@ -1,0 +1,9 @@
+# A user drags selected text into a program that saves text/plain. Only text/plain is accepted.
+> \e]72;t=a:m=0;text/plain text/uri-list\e\\
+> \e]72;t=a:x=1:m=0;1:local\e\\
+motion 10 5 85 110 copy text/plain
+> \e]72;t=m:o=1:m=0;text/plain\e\\
+drop 10 5 85 110 copy text/plain
+> \e]72;t=r:x=1\e\\
+data 1 text hello world
+> \e]72;t=r:o=1\e\\

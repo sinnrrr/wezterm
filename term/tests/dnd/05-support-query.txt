@@ -1,0 +1,14 @@
+# A program asks whether the terminal speaks the drop protocol. The answer repeats the id of the question and works in every state.
+> \e]72;t=q\e\\
+> \e]72;t=q:i=77\e\\
+> \e]72;t=a\e\\
+> \e]72;t=q:i=77\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=q\e\\
+> \e]72;t=q:i=77\e\\
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=q\e\\
+> \e]72;t=q:i=77\e\\
+> \e]72;t=A\e\\
+> \e]72;t=q:i=77\e\\

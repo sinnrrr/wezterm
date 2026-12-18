@@ -1,0 +1,13 @@
+# A program unregisters while the pointer hovers, then registers again and unregisters in the middle of a transfer.
+> \e]72;t=a:i=5\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=A\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=a:i=5\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+> \e]72;t=A\e\\
+> \e]72;t=r:x=1\e\\
+data 1 text late answer

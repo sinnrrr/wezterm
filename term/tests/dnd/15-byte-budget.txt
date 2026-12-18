@@ -1,0 +1,9 @@
+# One drop may serve at most 64 MiB in total. Two 32 MiB answers fit, one more byte is refused with EFBIG.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+repeat 3 > \e]72;t=r:x=1\e\\
+data 1 pattern 33554432
+data 2 pattern 33554432
+data 3 pattern 1

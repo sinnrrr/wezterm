@@ -1,0 +1,10 @@
+# A user drags one file onto a pane whose program asked for drops, and drops it on the Copy area. The program reads the uri list and finishes.
+> \e]72;t=a:m=0;text/uri-list\e\\
+> \e]72;t=a:x=1:m=0;1:local\e\\
+motion 10 5 85 110 copy+move text/uri-list
+> \e]72;t=m:o=1:m=0;text/uri-list\e\\
+motion 11 5 93 110 copy+move text/uri-list
+drop 11 5 93 110 copy+move text/uri-list
+> \e]72;t=r:x=1\e\\
+data 1 text file:///home/u/a.txt
+> \e]72;t=r:o=1\e\\

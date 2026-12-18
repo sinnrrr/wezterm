@@ -1,0 +1,22 @@
+# A program on another machine (it announces a different machine id) never gets drops, because we cannot serve it files. Same id, no id or a fresh plain registration makes it local again.
+> \e]72;t=a\e\\
+> \e]72;t=a:x=1;1:other\e\\
+motion 2 2 20 20 copy text/plain
+drop 2 2 20 20 copy text/plain
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+leave
+> \e]72;t=a:x=1;1:local\e\\
+motion 2 2 20 20 copy text/plain
+leave
+> \e]72;t=a:x=1;1:other\e\\
+> \e]72;t=a:x=1\e\\
+motion 2 2 20 20 copy text/plain
+leave
+# This terminal could not find its own machine id: any announced id is treated as remote.
+machine unknown
+> \e]72;t=a\e\\
+> \e]72;t=a:x=1;1:local\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain

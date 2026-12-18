@@ -1,0 +1,27 @@
+---
+source: term/tests/dnd.rs
+expression: "transcript(&std::fs::read_to_string(path).unwrap())"
+input_file: term/tests/dnd/23-malformed-input.txt
+---
+# Broken or unknown OSC 72 input is ignored: no reply, no side effect. A good query at the end proves the pane is still fine.
+> \e]72;t=a\e\\
+> \e]72;t=q:z=1\e\\
+  (not an OSC 72 command)
+> \e]72;t=z\e\\
+  (not an OSC 72 command)
+> \e]72;i=3\e\\
+> \e]72;\e\\
+> \e]72;t=q:i=99999999999\e\\
+  (not an OSC 72 command)
+> \e]72;t=q:x=2147483648\e\\
+  (not an OSC 72 command)
+> \e]72;t=q:i=-1\e\\
+  (not an OSC 72 command)
+> \e]72;t=q:m=2\e\\
+  (not an OSC 72 command)
+> \e]72;;;;;;\e\\
+# design expects no reply here: an OSC cut at the 64 field limit must be refused (fail closed). It is answered.
+> \e]72;t=q:i=5{70*;}\e\\
+  reply \e]72;t=q:i=5\e\\
+> \e]72;t=q:i=4\e\\
+  reply \e]72;t=q:i=4\e\\

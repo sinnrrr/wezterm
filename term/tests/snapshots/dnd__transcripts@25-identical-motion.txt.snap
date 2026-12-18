@@ -1,0 +1,23 @@
+---
+source: term/tests/dnd.rs
+expression: "transcript(&std::fs::read_to_string(path).unwrap())"
+input_file: term/tests/dnd/25-identical-motion.txt
+---
+# The pointer jitters without moving. The same event is not sent twice, any real change is.
+> \e]72;t=a\e\\
+motion 4 4 40 40 copy text/plain
+  reply \e]72;t=m:x=4:y=4:X=40:Y=40:o=1:m=0;text/plain\e\\
+  -> true
+motion 4 4 40 40 copy text/plain
+  -> true
+motion 5 4 50 40 copy text/plain
+  reply \e]72;t=m:x=5:y=4:X=50:Y=40:o=1:m=0;text/plain\e\\
+  -> true
+motion 5 4 50 40 copy+move text/plain
+  reply \e]72;t=m:x=5:y=4:X=50:Y=40:o=3:m=0;text/plain\e\\
+  -> true
+motion 5 4 50 40 copy+move text/plain text/uri-list
+  reply \e]72;t=m:x=5:y=4:X=50:Y=40:o=3:m=0;text/plain text/uri-list\e\\
+  -> true
+motion 5 4 50 40 copy+move text/plain text/uri-list
+  -> true

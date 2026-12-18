@@ -1,0 +1,33 @@
+---
+source: term/tests/dnd.rs
+expression: "transcript(&std::fs::read_to_string(path).unwrap())"
+input_file: term/tests/dnd/04-client-id-echoed.txt
+---
+# A terminal multiplexer registers with id 42. Every reply the pane sends back carries that id.
+> \e]72;t=a:i=42\e\\
+> \e]72;t=q:i=42\e\\
+  reply \e]72;t=q:i=42\e\\
+motion 4 2 40 20 copy text/plain text/uri-list
+  reply \e]72;t=m:x=4:y=2:X=40:Y=20:o=1:i=42:m=0;text/plain text/uri-list\e\\
+  -> true
+leave
+  reply \e]72;t=m:x=-1:y=-1:i=42\e\\
+  -> true
+motion 4 2 40 20 copy text/plain text/uri-list
+  reply \e]72;t=m:x=4:y=2:X=40:Y=20:o=1:i=42:m=0;text/plain text/uri-list\e\\
+  -> true
+> \e]72;t=m:o=1\e\\
+  alert Status { operation: Some(Copy), mimes: ["text/plain", "text/uri-list"] }
+drop 4 2 40 20 copy text/plain text/uri-list
+  reply \e]72;t=M:x=4:y=2:X=40:Y=20:o=1:i=42:m=0;text/plain text/uri-list\e\\
+  -> true
+> \e]72;t=r:x=2\e\\
+  alert ReadData { serial: 1, mime: "text/uri-list" }
+data 1 text file:///tmp/a
+  reply \e]72;t=r:x=2:i=42:m=0;ZmlsZTovLy90bXAvYQ\e\\
+  reply \e]72;t=r:x=2:i=42\e\\
+  -> true
+> \e]72;t=r:x=9\e\\
+  reply \e]72;t=R:x=9:i=42:m=0;ENOENT\e\\
+> \e]72;t=r:o=1\e\\
+  alert Finish { operation: Some(Copy) }

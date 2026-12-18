@@ -1,0 +1,10 @@
+# A program never finishes a drop and a new drag enters. Everything of the old drop is gone. The host is not told to end the old OS drop (the design is silent about it).
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+> \e]72;t=r:x=1\e\\
+motion 6 6 60 60 copy text/plain
+> \e]72;t=r:x=1\e\\
+data 1 text old
+drop 6 6 60 60 copy text/plain

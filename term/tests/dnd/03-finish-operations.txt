@@ -1,0 +1,14 @@
+# A program accepts a drop as a move, then as a copy, then gives up. Its finish message tells the OS what really happened.
+> \e]72;t=a\e\\
+motion 1 1 10 10 copy+move text/plain
+> \e]72;t=m:o=2\e\\
+drop 1 1 10 10 copy+move text/plain
+> \e]72;t=r:o=2\e\\
+motion 1 1 10 10 copy+move text/plain
+> \e]72;t=m:o=1\e\\
+drop 1 1 10 10 copy+move text/plain
+> \e]72;t=r:o=1\e\\
+motion 1 1 10 10 copy+move text/plain
+> \e]72;t=m:o=1\e\\
+drop 1 1 10 10 copy+move text/plain
+> \e]72;t=r\e\\

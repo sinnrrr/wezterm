@@ -1,0 +1,11 @@
+# Long lists arrive in several chunks that may cut a MIME name in half. Later chunks may carry only m.
+> \e]72;t=a:m=1;text/pl\e\\
+> \e]72;m=1;ain text/ur\e\\
+> \e]72;m=0;i-list\e\\
+motion 2 2 20 20 copy text/plain text/uri-list
+> \e]72;t=m:o=1:m=1;text/uri-\e\\
+> \e]72;m=0;list text/plain\e\\
+# A query in the middle of a chain. Design contradiction: it says queries work in every state, but also that every OSC 72 after m=1 is a chunk. The query is swallowed as the last chunk of the accept and gets no answer.
+> \e]72;t=m:o=1:m=1;text/plain\e\\
+> \e]72;t=q:i=3\e\\
+> \e]72;m=0;text/uri-list\e\\

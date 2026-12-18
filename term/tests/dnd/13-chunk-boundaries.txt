@@ -1,0 +1,11 @@
+# Data is sent in pieces of 3072 bytes. All pieces but the last say m=1, and an empty message always ends the answer.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+repeat 5 > \e]72;t=r:x=1\e\\
+data 1 pattern 0
+data 2 pattern 1
+data 3 pattern 3072
+data 4 pattern 3073
+data 5 pattern 6144

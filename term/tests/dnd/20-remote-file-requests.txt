@@ -1,0 +1,11 @@
+# Per-file and directory requests (y or Y keys) are for remote clients and are not supported: EPERM before the drop, EINVAL after it. A bare Y=2 closes a directory handle, kitty answers that with nothing, here it gets an error too.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/uri-list
+> \e]72;t=m:o=1\e\\
+> \e]72;t=r:x=1:y=1\e\\
+> \e]72;t=r:x=1:Y=2\e\\
+> \e]72;t=r:Y=2\e\\
+drop 2 2 20 20 copy text/uri-list
+> \e]72;t=r:x=1:y=1\e\\
+> \e]72;t=r:x=1:Y=2\e\\
+> \e]72;t=r:Y=2\e\\

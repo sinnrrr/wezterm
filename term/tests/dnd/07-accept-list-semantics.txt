@@ -1,0 +1,10 @@
+# While hovering, the program answers with a preferred list. An empty list accepts everything offered, otherwise the offered types are filtered and put in the program's order.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain text/uri-list image/png
+> \e]72;t=m:o=1\e\\
+> \e]72;t=m:o=1:m=0;image/png text/plain bogus\e\\
+> \e]72;t=m:o=1:m=0;bogus\e\\
+> \e]72;t=m:o=1:m=0;text/plain\e\\
+> \e]72;t=m:o=1:m=0;text/pla\e\\
+> \e]72;t=m:o=1\e\\
+> \e]72;t=m:o=3\e\\

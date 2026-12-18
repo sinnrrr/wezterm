@@ -1,0 +1,10 @@
+# A chain longer than 64 KiB is thrown away. For an accept that means "no", for a registration it means "not registered".
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1:m=0;text/plain\e\\
+repeat 70 > \e]72;t=m:o=1:m=1;{1000*a}\e\\
+> \e]72;m=0;text/plain\e\\
+> \e]72;t=A\e\\
+repeat 70 > \e]72;t=a:m=1;{1000*a}\e\\
+> \e]72;m=0;text/plain\e\\
+motion 2 2 20 20 copy text/plain

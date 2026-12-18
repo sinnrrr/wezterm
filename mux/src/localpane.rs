@@ -489,6 +489,10 @@ impl Pane for LocalPane {
         self.terminal.lock().focus_changed(focused);
     }
 
+    fn dnd_event(&self, event: wezterm_term::dnd::DndHostEvent) -> bool {
+        self.terminal.lock().dnd_event(event)
+    }
+
     fn has_unseen_output(&self) -> bool {
         self.terminal.lock().has_unseen_output()
     }

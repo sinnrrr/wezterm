@@ -276,6 +276,10 @@ pub trait Pane: Downcast + Send + Sync {
     /// Called to advise on whether this pane has focus
     fn focus_changed(&self, _focused: bool) {}
 
+    fn dnd_event(&self, _event: wezterm_term::dnd::DndHostEvent) -> bool {
+        false
+    }
+
     /// Called to advise remote mux that this is the active pane
     /// for the current identity
     fn advise_focus(&self) {}

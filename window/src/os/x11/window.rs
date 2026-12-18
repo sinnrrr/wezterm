@@ -67,7 +67,7 @@ impl CopyAndPaste {
 
 const MAX_DRAG_TYPES: usize = 256;
 const MAX_DRAG_MIME_LEN: usize = 1024;
-const DRAG_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const DRAG_READ_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 struct DragAndDrop {
@@ -843,19 +843,16 @@ impl XWindowInner {
     fn drag_selection_notify(&mut self, selection: &xcb::x::SelectionNotifyEvent) {
         let conn = self.conn();
         let has_data = selection.property() == conn.atom_dnd_data;
-        let expected = self.drag_and_drop.reads.front().map(|read| read.0);
-        if expected != Some(selection.target()) {
-            log::debug!("xdnd: ignoring selection data that is not being waited for");
-            if has_data {
-                self.delete_drag_data();
-            }
-            return;
-        }
         let result = if has_data {
             self.take_drag_data()
         } else {
             Err(DragDataError::NotFound)
         };
+        let expected = self.drag_and_drop.reads.front().map(|read| read.0);
+        if expected != Some(selection.target()) {
+            log::debug!("xdnd: ignoring selection data that is not being waited for");
+            return;
+        }
         self.resolve_drag_read(result);
         self.request_drag_data();
     }
@@ -864,7 +861,7 @@ impl XWindowInner {
         let conn = self.conn();
         let reply = conn
             .send_and_wait_request(&xcb::x::GetProperty {
-                delete: true,
+                delete: false,
                 window: self.window_id,
                 property: conn.atom_dnd_data,
                 r#type: xcb::x::ATOM_ANY,
@@ -873,11 +870,13 @@ impl XWindowInner {
             })
             .map_err(|err| {
                 log::error!("xdnd: unable to read dropped data: {err:#}");
-                self.delete_drag_data();
                 DragDataError::Io
             })?;
-        if reply.r#type() == conn.atom_incr || reply.bytes_after() > 0 {
-            self.delete_drag_data();
+        if reply.r#type() == conn.atom_incr {
+            return Err(DragDataError::TooBig);
+        }
+        self.delete_drag_data();
+        if reply.bytes_after() > 0 {
             return Err(DragDataError::TooBig);
         }
         let data: Vec<u8> = match reply.format() {
@@ -892,7 +891,7 @@ impl XWindowInner {
                 .iter()
                 .flat_map(|unit| unit.to_ne_bytes())
                 .collect(),
-            _ => vec![],
+            _ => return Err(DragDataError::Io),
         };
         if data.len() > MAX_DRAG_DATA_BYTES {
             return Err(DragDataError::TooBig);

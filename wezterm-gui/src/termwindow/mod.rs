@@ -73,6 +73,8 @@ pub mod background;
 pub mod box_model;
 pub mod charselect;
 pub mod clipboard;
+#[allow(dead_code)]
+mod dnd;
 pub mod keyevent;
 pub mod modal;
 mod mouseevent;

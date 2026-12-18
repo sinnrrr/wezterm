@@ -4,10 +4,11 @@ use crate::connection::ConnectionOps;
 use crate::os::{xkeysyms, Connection, Window};
 use crate::scroll::ScrollAccumulator;
 use crate::{
-    Appearance, Clipboard, CursorIcon, DeadKeyStatus, Dimensions, MouseButtons, MouseEvent,
-    MouseEventKind, MousePress, Point, Rect, RequestedWindowGeometry, ResizeIncrement,
-    ResolvedGeometry, ScreenPoint, ScreenRect, WindowDecorations, WindowEvent, WindowEventSender,
-    WindowOps, WindowState,
+    Appearance, Clipboard, CursorIcon, DeadKeyStatus, Dimensions, DragDataError, DragEvent,
+    DragEventKind, DragOperation, DragOperations, MouseButtons, MouseEvent, MouseEventKind,
+    MousePress, Point, Rect, RequestedWindowGeometry, ResizeIncrement, ResolvedGeometry,
+    ScreenPoint, ScreenRect, WindowDecorations, WindowEvent, WindowEventSender, WindowOps,
+    WindowState, MAX_DRAG_DATA_BYTES,
 };
 use anyhow::{anyhow, Context as _};
 use async_trait::async_trait;
@@ -18,13 +19,13 @@ use raw_window_handle::{
     RawWindowHandle, WindowHandle, XcbDisplayHandle, XcbWindowHandle,
 };
 use std::any::Any;
+use std::collections::VecDeque;
 use std::convert::TryInto;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
-use url::Url;
+use std::time::{Duration, Instant};
 use wezterm_font::FontConfiguration;
 use wezterm_input_types::{
     KeyCode, KeyEvent, KeyboardLedStatus, Modifiers, DEFAULT_SCROLL_LINES_PER_TICK,
@@ -64,24 +65,27 @@ impl CopyAndPaste {
     }
 }
 
+const MAX_DRAG_TYPES: usize = 256;
+const MAX_DRAG_MIME_LEN: usize = 1024;
+const DRAG_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
 struct DragAndDrop {
     src_window: Option<xcb::x::Window>,
-    src_types: Vec<Atom>,
-    src_action: Atom,
+    offered: Vec<(String, Atom)>,
+    allowed: DragOperations,
+    last_coords: Point,
+    status: Option<DragOperation>,
+    dropped: bool,
     time: u32,
-    target_type: Atom,
-    target_action: Atom,
+    reads: VecDeque<(Atom, Promise<Vec<u8>>)>,
+    requested_at: Option<Instant>,
 }
 
-impl Default for DragAndDrop {
-    fn default() -> DragAndDrop {
-        DragAndDrop {
-            src_window: None,
-            src_types: Vec::new(),
-            src_action: xcb::x::ATOM_NONE,
-            time: 0,
-            target_type: xcb::x::ATOM_NONE,
-            target_action: xcb::x::ATOM_NONE,
+impl DragAndDrop {
+    fn fail_reads(&mut self) {
+        for (_, mut promise) in self.reads.drain(..) {
+            promise.err(DragDataError::NoDrop.into());
         }
     }
 }
@@ -122,8 +126,10 @@ const _NET_WM_MOVERESIZE_CANCEL: u32 = 11;
 
 impl Drop for XWindowInner {
     fn drop(&mut self) {
+        self.drag_and_drop.fail_reads();
         if self.window_id != xcb::x::Window::none() {
             if let Some(conn) = self.conn.upgrade() {
+                self.drag_end(None);
                 self.conn()
                     .conn()
                     .flush()
@@ -575,126 +581,323 @@ impl XWindowInner {
         Ok(())
     }
 
-    fn xdnd_event(&mut self, msgtype: Atom, data: &[u32]) -> anyhow::Result<()> {
+    fn xdnd_event(&mut self, msgtype: Atom, data: &[u32; 5]) -> anyhow::Result<()> {
         use xcb::XidNew;
         let conn = self.conn();
-        let msgtype_name = conn.atom_name(msgtype);
         let srcwin = xcb::x::Window::new(data[0]);
+        log::trace!("ClientMessage {} from {srcwin:?}", conn.atom_name(msgtype));
+
         if msgtype == conn.atom_xdndenter {
-            self.drag_and_drop.src_window = Some(srcwin);
-            let moretypes = data[1] & 0x01 != 0;
-            let xdndversion = data[1] >> 24 as u8;
-            log::trace!("ClientMessage {msgtype_name}, Version {xdndversion}, more than 3 types: {moretypes}");
-            if !moretypes {
-                self.drag_and_drop.src_types = data[2..]
-                    .into_iter()
-                    .filter(|&&x| x != 0)
-                    .map(|&x| Atom::new(x))
-                    .collect();
-            } else {
-                self.drag_and_drop.src_types =
-                    match conn.send_and_wait_request(&xcb::x::GetProperty {
-                        delete: false,
-                        window: srcwin,
-                        property: conn.atom_xdndtypelist,
-                        r#type: xcb::x::ATOM_ATOM,
-                        long_offset: 0,
-                        long_length: u32::MAX,
-                    }) {
-                        Ok(prop) => prop.value::<Atom>().to_vec(),
-                        Err(err) => {
-                            log::error!(
-                                "xdnd: unable to get type list from source window: {:?}",
-                                err
-                            );
-                            Vec::<Atom>::new()
-                        }
-                    };
-            }
-            self.drag_and_drop.target_type = xcb::x::ATOM_NONE;
-            for t in [
-                conn.atom_texturilist,
-                conn.atom_xmozurl,
-                conn.atom_utf8_string,
-            ] {
-                if self.drag_and_drop.src_types.contains(&t) {
-                    self.drag_and_drop.target_type = t;
-                    break;
-                }
-            }
-            for t in &self.drag_and_drop.src_types {
-                log::trace!("types offered: {}", conn.atom_name(*t));
-            }
-            log::trace!(
-                "selected: {}",
-                conn.atom_name(self.drag_and_drop.target_type)
-            );
+            self.drag_enter(srcwin, data);
         } else if self.drag_and_drop.src_window != Some(srcwin) {
-            log::error!("ClientMessage {msgtype_name} received, but no Xdnd in progress or source window mismatch");
+            log::debug!("xdnd: ignoring message from {srcwin:?}, which is not the drag source");
+        } else if self.drag_and_drop.dropped {
+            log::debug!("xdnd: ignoring message received after the drop");
         } else if msgtype == conn.atom_xdndposition {
-            self.drag_and_drop.time = data[3];
-            let (x, y) = (data[2] >> 16 as u16, data[2] as u16);
-            self.drag_and_drop.src_action = Atom::new(data[4]);
-            self.drag_and_drop.target_action = conn.atom_xdndactioncopy;
-            log::trace!(
-                "ClientMessage {msgtype_name}, ({x}, {y}), timestamp: {}, action: {}",
-                self.drag_and_drop.time,
-                conn.atom_name(self.drag_and_drop.src_action)
-            );
-            conn.send_request_no_reply_log(&xcb::x::SendEvent {
-                propagate: false,
-                destination: xcb::x::SendEventDest::Window(srcwin),
-                event_mask: xcb::x::EventMask::empty(),
-                event: &xcb::x::ClientMessageEvent::new(
-                    srcwin,
-                    conn.atom_xdndstatus,
-                    xcb::x::ClientMessageData::Data32([
-                        self.window_id.resource_id(),
-                        2 | (self.drag_and_drop.target_type != xcb::x::ATOM_NONE) as u32,
-                        0,
-                        0,
-                        self.drag_and_drop.target_action.resource_id(),
-                    ]),
-                ),
-            });
+            self.drag_position(data);
         } else if msgtype == conn.atom_xdndleave {
-            self.drag_and_drop.src_window = None;
-            log::trace!("ClientMessage {msgtype_name}");
+            self.drag_leave();
         } else if msgtype == conn.atom_xdnddrop {
             self.drag_and_drop.time = data[2];
-            log::trace!(
-                "ClientMessage {msgtype_name}, timestamp: {}",
-                self.drag_and_drop.time
-            );
-            if self.drag_and_drop.target_type != xcb::x::ATOM_NONE {
-                conn.send_request_no_reply_log(&xcb::x::ConvertSelection {
-                    requestor: self.window_id,
-                    selection: conn.atom_xdndselection,
-                    target: self.drag_and_drop.target_type,
-                    property: conn.atom_xsel_data,
-                    time: self.drag_and_drop.time,
-                });
-            } else {
-                log::warn!("XdndDrop received, but no target type selected. Ignoring.");
-                conn.send_request_no_reply_log(&xcb::x::SendEvent {
-                    propagate: false,
-                    destination: xcb::x::SendEventDest::Window(srcwin),
-                    event_mask: xcb::x::EventMask::empty(),
-                    event: &xcb::x::ClientMessageEvent::new(
-                        srcwin,
-                        conn.atom_xdndfinished,
-                        xcb::x::ClientMessageData::Data32([
-                            self.window_id.resource_id(),
-                            0,
-                            0,
-                            0,
-                            0,
-                        ]),
-                    ),
-                });
+            self.drag_and_drop.dropped = true;
+            self.dispatch_drag(DragEventKind::Drop);
+        }
+        Ok(())
+    }
+
+    fn drag_enter(&mut self, srcwin: xcb::x::Window, data: &[u32; 5]) {
+        use xcb::XidNew;
+        let conn = self.conn();
+
+        if self.drag_and_drop.src_window.is_some() && !self.drag_and_drop.dropped {
+            self.drag_leave();
+        } else {
+            self.drag_end(None);
+        }
+
+        let has_type_list = data[1] & 1 != 0;
+        let types = if has_type_list {
+            self.drag_source_atoms(srcwin, conn.atom_xdndtypelist)
+        } else {
+            data[2..]
+                .iter()
+                .filter(|&&atom| atom != 0)
+                .map(|&atom| Atom::new(atom))
+                .collect()
+        };
+        let names: Vec<(Atom, String)> = types
+            .into_iter()
+            .take(MAX_DRAG_TYPES)
+            .map(|atom| (atom, conn.atom_name(atom)))
+            .collect();
+        let actions = self.drag_source_atoms(srcwin, conn.atom_xdndactionlist);
+
+        self.drag_and_drop.src_window = Some(srcwin);
+        self.drag_and_drop.offered = offered_mimes(&names);
+        self.drag_and_drop.allowed = allowed_operations(
+            &actions,
+            conn.atom_xdndactioncopy,
+            conn.atom_xdndactionmove,
+            conn.atom_xdndactionask,
+        );
+    }
+
+    fn drag_source_atoms(&self, srcwin: xcb::x::Window, property: Atom) -> Vec<Atom> {
+        match self.conn().send_and_wait_request(&xcb::x::GetProperty {
+            delete: false,
+            window: srcwin,
+            property,
+            r#type: xcb::x::ATOM_ATOM,
+            long_offset: 0,
+            long_length: MAX_DRAG_TYPES as u32,
+        }) {
+            Ok(reply) if reply.r#type() == xcb::x::ATOM_ATOM && reply.format() == 32 => {
+                reply.value::<Atom>().to_vec()
+            }
+            Ok(_) => vec![],
+            Err(err) => {
+                log::error!("xdnd: unable to read property from source window: {err:#}");
+                vec![]
             }
         }
-        return Ok(());
+    }
+
+    fn drag_position(&mut self, data: &[u32; 5]) {
+        let conn = self.conn();
+        match conn.send_and_wait_request(&xcb::x::TranslateCoordinates {
+            src_window: conn.root,
+            dst_window: self.window_id,
+            src_x: (data[2] >> 16) as i16,
+            src_y: (data[2] & 0xffff) as i16,
+        }) {
+            Ok(reply) => {
+                self.drag_and_drop.last_coords =
+                    Point::new(reply.dst_x().into(), reply.dst_y().into());
+            }
+            Err(err) => log::error!("xdnd: unable to translate coordinates: {err:#}"),
+        }
+        self.dispatch_drag(DragEventKind::Motion);
+        self.send_drag_status();
+    }
+
+    fn drag_leave(&mut self) {
+        self.drag_and_drop = DragAndDrop::default();
+        self.dispatch_drag(DragEventKind::Leave);
+    }
+
+    fn dispatch_drag(&mut self, kind: DragEventKind) {
+        let dnd = &self.drag_and_drop;
+        let event = DragEvent {
+            kind,
+            coords: dnd.last_coords,
+            mimes: dnd.offered.iter().map(|(mime, _)| mime.clone()).collect(),
+            allowed: dnd.allowed,
+        };
+        self.events.dispatch(WindowEvent::Drag(event));
+    }
+
+    fn drag_action_atom(&self, operation: Option<DragOperation>) -> Atom {
+        let conn = self.conn();
+        match operation {
+            Some(DragOperation::Copy) => conn.atom_xdndactioncopy,
+            Some(DragOperation::Move) => conn.atom_xdndactionmove,
+            None => xcb::x::ATOM_NONE,
+        }
+    }
+
+    fn send_xdnd_message(&self, srcwin: xcb::x::Window, msgtype: Atom, data: [u32; 4]) {
+        self.conn().send_request_no_reply_log(&xcb::x::SendEvent {
+            propagate: false,
+            destination: xcb::x::SendEventDest::Window(srcwin),
+            event_mask: xcb::x::EventMask::empty(),
+            event: &xcb::x::ClientMessageEvent::new(
+                srcwin,
+                msgtype,
+                xcb::x::ClientMessageData::Data32([
+                    self.window_id.resource_id(),
+                    data[0],
+                    data[1],
+                    data[2],
+                    data[3],
+                ]),
+            ),
+        });
+    }
+
+    fn set_drag_status(&mut self, operation: Option<DragOperation>) {
+        if self.drag_and_drop.src_window.is_some() && !self.drag_and_drop.dropped {
+            self.drag_and_drop.status = operation;
+            self.send_drag_status();
+        }
+    }
+
+    fn send_drag_status(&self) {
+        if let Some(srcwin) = self.drag_and_drop.src_window {
+            let operation =
+                permitted_operation(self.drag_and_drop.status, self.drag_and_drop.allowed);
+            self.send_xdnd_message(
+                srcwin,
+                self.conn().atom_xdndstatus,
+                [
+                    2 | operation.is_some() as u32,
+                    0,
+                    0,
+                    self.drag_action_atom(operation).resource_id(),
+                ],
+            );
+        }
+    }
+
+    fn drag_end(&mut self, operation: Option<DragOperation>) {
+        let mut dnd = std::mem::take(&mut self.drag_and_drop);
+        dnd.fail_reads();
+        if let (Some(srcwin), true) = (dnd.src_window, dnd.dropped) {
+            let operation = permitted_operation(operation, dnd.allowed);
+            self.send_xdnd_message(
+                srcwin,
+                self.conn().atom_xdndfinished,
+                [
+                    operation.is_some() as u32,
+                    self.drag_action_atom(operation).resource_id(),
+                    0,
+                    0,
+                ],
+            );
+        }
+    }
+
+    fn drag_read(&mut self, mime: &str, mut promise: Promise<Vec<u8>>) {
+        let dnd = &mut self.drag_and_drop;
+        if !dnd.dropped {
+            promise.err(DragDataError::NoDrop.into());
+            return;
+        }
+        match dnd.offered.iter().find(|(name, _)| name == mime) {
+            Some(&(_, target)) => {
+                dnd.reads.push_back((target, promise));
+                if dnd.reads.len() == 1 {
+                    self.request_drag_data();
+                }
+            }
+            None => {
+                promise.err(DragDataError::NotFound.into());
+            }
+        }
+    }
+
+    fn request_drag_data(&mut self) {
+        let conn = self.conn();
+        while let Some(&(target, _)) = self.drag_and_drop.reads.front() {
+            match conn.send_request_no_reply(&xcb::x::ConvertSelection {
+                requestor: self.window_id,
+                selection: conn.atom_xdndselection,
+                target,
+                property: conn.atom_dnd_data,
+                time: self.drag_and_drop.time,
+            }) {
+                Ok(()) => {
+                    self.start_drag_read_timeout();
+                    return;
+                }
+                Err(err) => {
+                    log::error!("xdnd: unable to request dropped data: {err:#}");
+                    self.resolve_drag_read(Err(DragDataError::Io));
+                }
+            }
+        }
+    }
+
+    fn start_drag_read_timeout(&mut self) {
+        let window_id = self.window_id;
+        let requested_at = Some(Instant::now());
+        self.drag_and_drop.requested_at = requested_at;
+        promise::spawn::spawn(async move {
+            async_io::Timer::after(DRAG_READ_TIMEOUT).await;
+            XConnection::with_window_inner(window_id, move |inner| {
+                if inner.drag_and_drop.requested_at == requested_at {
+                    log::error!("xdnd: timed out waiting for dropped data");
+                    inner.resolve_drag_read(Err(DragDataError::Io));
+                    inner.request_drag_data();
+                }
+                Ok(())
+            });
+        })
+        .detach();
+    }
+
+    fn resolve_drag_read(&mut self, result: Result<Vec<u8>, DragDataError>) {
+        self.drag_and_drop.requested_at = None;
+        if let Some((_, mut promise)) = self.drag_and_drop.reads.pop_front() {
+            promise.result(result.map_err(anyhow::Error::from));
+        }
+    }
+
+    fn delete_drag_data(&self) {
+        let conn = self.conn();
+        conn.send_request_no_reply_log(&xcb::x::DeleteProperty {
+            window: self.window_id,
+            property: conn.atom_dnd_data,
+        });
+    }
+
+    fn drag_selection_notify(&mut self, selection: &xcb::x::SelectionNotifyEvent) {
+        let conn = self.conn();
+        let has_data = selection.property() == conn.atom_dnd_data;
+        let expected = self.drag_and_drop.reads.front().map(|read| read.0);
+        if expected != Some(selection.target()) {
+            log::debug!("xdnd: ignoring selection data that is not being waited for");
+            if has_data {
+                self.delete_drag_data();
+            }
+            return;
+        }
+        let result = if has_data {
+            self.take_drag_data()
+        } else {
+            Err(DragDataError::NotFound)
+        };
+        self.resolve_drag_read(result);
+        self.request_drag_data();
+    }
+
+    fn take_drag_data(&self) -> Result<Vec<u8>, DragDataError> {
+        let conn = self.conn();
+        let reply = conn
+            .send_and_wait_request(&xcb::x::GetProperty {
+                delete: true,
+                window: self.window_id,
+                property: conn.atom_dnd_data,
+                r#type: xcb::x::ATOM_ANY,
+                long_offset: 0,
+                long_length: (MAX_DRAG_DATA_BYTES / 4 + 1) as u32,
+            })
+            .map_err(|err| {
+                log::error!("xdnd: unable to read dropped data: {err:#}");
+                self.delete_drag_data();
+                DragDataError::Io
+            })?;
+        if reply.r#type() == conn.atom_incr || reply.bytes_after() > 0 {
+            self.delete_drag_data();
+            return Err(DragDataError::TooBig);
+        }
+        let data: Vec<u8> = match reply.format() {
+            8 => reply.value::<u8>().to_vec(),
+            16 => reply
+                .value::<u16>()
+                .iter()
+                .flat_map(|unit| unit.to_ne_bytes())
+                .collect(),
+            32 => reply
+                .value::<u32>()
+                .iter()
+                .flat_map(|unit| unit.to_ne_bytes())
+                .collect(),
+            _ => vec![],
+        };
+        if data.len() > MAX_DRAG_DATA_BYTES {
+            return Err(DragDataError::TooBig);
+        }
+        Ok(data)
     }
 
     pub fn dispatch_event(&mut self, event: &Event) -> anyhow::Result<()> {
@@ -1150,54 +1353,8 @@ impl XWindowInner {
                     }
                 }
             }
-        } else if selection.selection() == conn.atom_xdndselection
-            && selection.property() == conn.atom_xsel_data
-        {
-            if let Some(srcwin) = self.drag_and_drop.src_window {
-                match conn.send_and_wait_request(&xcb::x::GetProperty {
-                    delete: true,
-                    window: selection.requestor(),
-                    property: selection.property(),
-                    r#type: selection.target(),
-                    long_offset: 0,
-                    long_length: u32::MAX,
-                }) {
-                    Ok(prop) => {
-                        if selection.target() == conn.atom_utf8_string {
-                            let text = String::from_utf8_lossy(prop.value()).to_string();
-                            self.events.dispatch(WindowEvent::DroppedString(text));
-                        } else if selection.target() == conn.atom_xmozurl {
-                            let data = decode_dropped_url_string(prop.value());
-                            let urls = parse_xmozurl_list(&data);
-                            self.events.dispatch(WindowEvent::DroppedUrl(urls));
-                        } else if selection.target() == conn.atom_texturilist {
-                            let paths = parse_texturi_list(prop.value());
-                            self.events.dispatch(WindowEvent::DroppedFile(paths));
-                        }
-                    }
-                    Err(err) => {
-                        log::error!("clipboard: err while getting clipboard property: {err:#}");
-                    }
-                }
-                conn.send_request_no_reply_log(&xcb::x::SendEvent {
-                    propagate: false,
-                    destination: xcb::x::SendEventDest::Window(srcwin),
-                    event_mask: xcb::x::EventMask::empty(),
-                    event: &xcb::x::ClientMessageEvent::new(
-                        srcwin,
-                        conn.atom_xdndfinished,
-                        xcb::x::ClientMessageData::Data32([
-                            window_id.resource_id(),
-                            1,
-                            self.drag_and_drop.target_action.resource_id(),
-                            0,
-                            0,
-                        ]),
-                    ),
-                });
-            } else {
-                log::warn!("No Xdnd in progress, but received Xdnd selection. Ignoring.");
-            }
+        } else if selection.selection() == conn.atom_xdndselection {
+            self.drag_selection_notify(selection);
         } else {
             log::trace!("SEL: window_id={window_id:?} unknown selection {selection_name}");
         }
@@ -1604,6 +1761,7 @@ impl XWindow {
 
 impl XWindowInner {
     fn close(&mut self) {
+        self.drag_end(None);
         let conn = self.conn();
         conn.flush()
             .context("flush pending requests prior to issuing DestroyWindow")
@@ -2186,67 +2344,76 @@ impl WindowOps for XWindow {
             Ok(())
         });
     }
-}
 
-fn parse_texturi_list(url_list: &[u8]) -> Vec<PathBuf> {
-    String::from_utf8_lossy(url_list)
-        .lines()
-        .filter_map(|line| {
-            if line.starts_with('#') || line.trim().is_empty() {
-                // text/uri-list: Any lines beginning with the '#' character
-                // are comment lines and are ignored during processing
-                return None;
-            }
-            let url = Url::parse(line)
-                .map_err(|err| {
-                    log::error!("Error parsing dropped file line {line} as url: {err:#}");
-                })
-                .ok()?;
-            url.to_file_path()
-                .map_err(|_| {
-                    log::error!("Error converting url {url:?} from line {line} to pathbuf");
-                })
-                .ok()
-        })
-        .collect()
-}
-
-fn parse_xmozurl_list(url_list: &str) -> Vec<Url> {
-    url_list
-        .lines()
-        .step_by(2)
-        .filter_map(|line| {
-            // the lines alternate between the urls and their titles
-            Url::parse(line)
-                .map_err(|err| {
-                    log::error!("Error parsing dropped file line {line} as url: {err:#}");
-                })
-                .ok()
-        })
-        .collect()
-}
-
-/// Data may be UTF16 in either byte order, or UTF8
-fn decode_dropped_url_string(raw: &[u8]) -> String {
-    if raw.len() >= 2 && ((raw[0], raw[1]) == (0xfe, 0xff) || (raw[0] != 0x00 && raw[1] == 0x00)) {
-        String::from_utf16_lossy(
-            raw.chunks_exact(2)
-                .map(|x: &[u8]| u16::from(x[1]) << 8 | u16::from(x[0]))
-                .collect::<Vec<u16>>()
-                .as_slice(),
-        )
-    } else if raw.len() >= 2
-        && ((raw[0], raw[1]) == (0xff, 0xfe) || (raw[0] == 0x00 && raw[1] != 0x00))
-    {
-        String::from_utf16_lossy(
-            raw.chunks_exact(2)
-                .map(|x: &[u8]| u16::from(x[0]) << 8 | u16::from(x[1]))
-                .collect::<Vec<u16>>()
-                .as_slice(),
-        )
-    } else {
-        String::from_utf8_lossy(raw).to_string()
+    fn drag_set_status(&self, operation: Option<DragOperation>, _mimes: Vec<String>) {
+        XConnection::with_window_inner(self.0, move |inner| {
+            inner.set_drag_status(operation);
+            Ok(())
+        });
     }
+
+    fn drag_read(&self, mime: String) -> Future<Vec<u8>> {
+        let window_id = self.0;
+        let mut promise = Promise::new();
+        let future = promise.get_future().unwrap();
+        promise::spawn::spawn_into_main_thread(async move {
+            match Connection::get().and_then(|conn| conn.x11().window_by_id(window_id)) {
+                Some(handle) => handle.lock().unwrap().drag_read(&mime, promise),
+                None => {
+                    promise.err(DragDataError::NoDrop.into());
+                }
+            }
+        })
+        .detach();
+        future
+    }
+
+    fn drag_finish(&self, operation: Option<DragOperation>) {
+        XConnection::with_window_inner(self.0, move |inner| {
+            if inner.drag_and_drop.dropped {
+                inner.drag_end(operation);
+            }
+            Ok(())
+        });
+    }
+}
+
+fn offered_mimes(types: &[(Atom, String)]) -> Vec<(String, Atom)> {
+    let has_plain_text = types.iter().any(|(_, name)| name == "text/plain");
+    let mut offered: Vec<(String, Atom)> = vec![];
+    for (atom, name) in types {
+        let mime = if name == "UTF8_STRING" && !has_plain_text {
+            "text/plain"
+        } else {
+            name.as_str()
+        };
+        let valid = mime.contains('/')
+            && mime.len() <= MAX_DRAG_MIME_LEN
+            && mime.bytes().all(|b| (b' '..=b'~').contains(&b));
+        if valid && !offered.iter().any(|(existing, _)| existing == mime) {
+            offered.push((mime.to_string(), *atom));
+        }
+    }
+    offered
+}
+
+fn allowed_operations(actions: &[Atom], copy: Atom, mov: Atom, ask: Atom) -> DragOperations {
+    let mov = actions.contains(&mov) || actions.contains(&ask);
+    DragOperations {
+        copy: !mov || actions.contains(&copy) || actions.contains(&ask),
+        mov,
+    }
+}
+
+fn permitted_operation(
+    operation: Option<DragOperation>,
+    allowed: DragOperations,
+) -> Option<DragOperation> {
+    operation.map(|operation| match operation {
+        DragOperation::Move if allowed.mov => DragOperation::Move,
+        DragOperation::Copy if allowed.mov && !allowed.copy => DragOperation::Move,
+        _ => DragOperation::Copy,
+    })
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -2264,6 +2431,61 @@ impl NetWmStateAction {
             Self::Add
         } else {
             Self::Remove
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use xcb::XidNew;
+
+    #[test]
+    fn xdnd_types_and_actions() {
+        let too_long = format!("a/{}", "b".repeat(MAX_DRAG_MIME_LEN));
+        let offers: &[(&[&str], &[(&str, u32)])] = &[
+            (&[], &[]),
+            (
+                &["text/uri-list", "UTF8_STRING", "TARGETS", "image/png"],
+                &[("text/uri-list", 1), ("text/plain", 2), ("image/png", 4)],
+            ),
+            (&["UTF8_STRING", "text/plain"], &[("text/plain", 2)]),
+            (
+                &["image/png", "image/png", "a/\u{1b}b", too_long.as_str()],
+                &[("image/png", 1)],
+            ),
+        ];
+        for (names, expected) in offers {
+            let types: Vec<(Atom, String)> = (1..)
+                .map(Atom::new)
+                .zip(names.iter().map(|name| name.to_string()))
+                .collect();
+            let expected: Vec<(String, Atom)> = expected
+                .iter()
+                .map(|(mime, atom)| (mime.to_string(), Atom::new(*atom)))
+                .collect();
+            assert_eq!(offered_mimes(&types), expected, "{names:?}");
+        }
+
+        let (copy, mov, ask, private) = (Atom::new(1), Atom::new(2), Atom::new(3), Atom::new(4));
+        let (c, m) = (Some(DragOperation::Copy), Some(DragOperation::Move));
+        let actions: &[(&[Atom], (bool, bool), [Option<DragOperation>; 3])] = &[
+            (&[], (true, false), [None, c, c]),
+            (&[private], (true, false), [None, c, c]),
+            (&[copy], (true, false), [None, c, c]),
+            (&[mov], (false, true), [None, m, m]),
+            (&[copy, mov], (true, true), [None, c, m]),
+            (&[ask], (true, true), [None, c, m]),
+        ];
+        for (list, (can_copy, can_move), replies) in actions {
+            let allowed = allowed_operations(list, copy, mov, ask);
+            assert_eq!(
+                (allowed.copy, allowed.mov),
+                (*can_copy, *can_move),
+                "{list:?}"
+            );
+            let got = [None, c, m].map(|operation| permitted_operation(operation, allowed));
+            assert_eq!(&got, replies, "{list:?}");
         }
     }
 }

@@ -62,8 +62,6 @@ pub struct XConnection {
     pub atom_xsel_data: Atom,
     pub atom_targets: Atom,
     pub atom_clipboard: Atom,
-    pub atom_texturilist: Atom,
-    pub atom_xmozurl: Atom,
     pub atom_xdndaware: Atom,
     pub atom_xdndtypelist: Atom,
     pub atom_xdndselection: Atom,
@@ -78,6 +76,9 @@ pub struct XConnection {
     pub atom_xdndactionlink: Atom,
     pub atom_xdndactionask: Atom,
     pub atom_xdndactionprivate: Atom,
+    pub atom_xdndactionlist: Atom,
+    pub atom_dnd_data: Atom,
+    pub atom_incr: Atom,
     pub atom_gtk_edge_constraints: Atom,
     pub atom_xsettings_selection: Atom,
     pub atom_xsettings_settings: Atom,
@@ -679,8 +680,6 @@ impl XConnection {
         let atom_xsel_data = Self::intern_atom(&conn, "XSEL_DATA")?;
         let atom_targets = Self::intern_atom(&conn, "TARGETS")?;
         let atom_clipboard = Self::intern_atom(&conn, "CLIPBOARD")?;
-        let atom_texturilist = Self::intern_atom(&conn, "text/uri-list")?;
-        let atom_xmozurl = Self::intern_atom(&conn, "text/x-moz-url")?;
         let atom_xdndaware = Self::intern_atom(&conn, "XdndAware")?;
         let atom_xdndtypelist = Self::intern_atom(&conn, "XdndTypeList")?;
         let atom_xdndselection = Self::intern_atom(&conn, "XdndSelection")?;
@@ -695,6 +694,9 @@ impl XConnection {
         let atom_xdndactionlink = Self::intern_atom(&conn, "XdndActionLink")?;
         let atom_xdndactionask = Self::intern_atom(&conn, "XdndActionAsk")?;
         let atom_xdndactionprivate = Self::intern_atom(&conn, "XdndActionPrivate")?;
+        let atom_xdndactionlist = Self::intern_atom(&conn, "XdndActionList")?;
+        let atom_dnd_data = Self::intern_atom(&conn, "WEZTERM_DND_DATA")?;
+        let atom_incr = Self::intern_atom(&conn, "INCR")?;
         let atom_gtk_edge_constraints = Self::intern_atom(&conn, "_GTK_EDGE_CONSTRAINTS")?;
         let atom_xsettings_selection =
             Self::intern_atom(&conn, &format!("_XSETTINGS_S{}", screen_num))?;
@@ -816,8 +818,6 @@ impl XConnection {
             xrm: RefCell::new(xrm),
             atom_protocols,
             atom_clipboard,
-            atom_texturilist,
-            atom_xmozurl,
             atom_xdndaware,
             atom_xdndtypelist,
             atom_xdndselection,
@@ -832,6 +832,9 @@ impl XConnection {
             atom_xdndactionlink,
             atom_xdndactionask,
             atom_xdndactionprivate,
+            atom_xdndactionlist,
+            atom_dnd_data,
+            atom_incr,
             atom_gtk_edge_constraints,
             atom_xsettings_selection,
             atom_xsettings_settings,

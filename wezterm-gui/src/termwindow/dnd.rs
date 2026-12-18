@@ -270,7 +270,9 @@ pub fn legacy_paste_text(mime: &str, data: &[u8], quoting: DroppedFileQuoting) -
             .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
             .filter_map(|line| parse_url(line))
             .map(|url| match url.to_file_path() {
-                Ok(path) if url.scheme() == "file" => path.to_string_lossy().into_owned(),
+                Ok(path) if url.scheme() == "file" => {
+                    folder_path(path.to_string_lossy().into_owned())
+                }
                 _ => url.to_string(),
             })
             .collect(),
@@ -287,6 +289,19 @@ pub fn legacy_paste_text(mime: &str, data: &[u8], quoting: DroppedFileQuoting) -
     } else {
         Some(quote_paths(items.iter(), quoting))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn folder_path(mut path: String) -> String {
+    if path.len() > 1 && path.ends_with('/') {
+        path.pop();
+    }
+    path
+}
+
+#[cfg(not(target_os = "macos"))]
+fn folder_path(path: String) -> String {
+    path
 }
 
 pub fn quote_paths<S: AsRef<str>>(
@@ -557,7 +572,12 @@ mod tests {
             .collect();
         let list = b"# comment\r\nfile:///tmp/a%20b.txt\r\n\r\nhttps://example.com/p\r\n";
         let (sp, px) = (DroppedFileQuoting::SpacesOnly, DroppedFileQuoting::Posix);
-        let cases: [(&str, &[u8], DroppedFileQuoting, Option<&str>); 8] = [
+        let dir = if cfg!(target_os = "macos") {
+            "/tmp/dir "
+        } else {
+            "/tmp/dir/ "
+        };
+        let cases: [(&str, &[u8], DroppedFileQuoting, Option<&str>); 10] = [
             (
                 LIST,
                 list,
@@ -581,6 +601,8 @@ mod tests {
             ("UTF8_STRING", "h\u{e9}".as_bytes(), sp, Some("h\u{e9}")),
             ("image/png", b"x", sp, None),
             (LIST, b"not a url", sp, None),
+            (LIST, b"file:///tmp/dir/\n", sp, Some(dir)),
+            (LIST, b"file:///\n", sp, Some("/ ")),
         ];
         for (mime, data, quoting, want) in cases {
             assert_eq!(

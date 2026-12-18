@@ -601,6 +601,39 @@ mod tests {
         let none = DndAction::Finish { operation: None };
         assert_eq!(r.on_pane_removed(P2), vec![]);
         assert_eq!(r.on_pane_removed(P1), vec![none]);
+
+        let both = &[P1, P2];
+        drag(&mut r, DragEventKind::Motion, m, m, one, both);
+        let (a, c) = drag(&mut r, DragEventKind::Drop, Some(P2), m, one, both);
+        let kinds = (c[0].0, c[0].1.clone(), c[1].0);
+        assert_eq!((a, kinds), (vec![], (P1, DndHostEvent::Leave, P2)));
+        assert!(matches!(c[1].1, DndHostEvent::Drop { .. }));
+        assert!(r.involves(P2) && !r.involves(P1));
+
+        drag(&mut r, DragEventKind::Motion, m, m, one, both);
+        assert_eq!(r.on_pane_removed(P1), vec![]);
+        assert!(!r.involves(P1));
+        let (a, c) = drag(&mut r, DragEventKind::Leave, None, m, one, both);
+        assert_eq!((a, c.len()), (vec![], 0));
+        let (a, _) = drag(&mut r, DragEventKind::Motion, m, m, one, both);
+        assert_eq!(a, vec![status(false, &[])]);
+    }
+
+    #[test]
+    fn dnd_error_cases() {
+        let cases = [
+            (
+                anyhow::Error::new(DragDataError::NotFound),
+                DndError::NotFound,
+            ),
+            (anyhow::Error::new(DragDataError::TooBig), DndError::TooBig),
+            (anyhow::Error::new(DragDataError::NoDrop), DndError::Invalid),
+            (anyhow::Error::new(DragDataError::Io), DndError::Io),
+            (anyhow::anyhow!("other"), DndError::Io),
+        ];
+        for (err, want) in cases {
+            assert_eq!(dnd_error(&err), want, "{err}");
+        }
     }
 
     #[test]

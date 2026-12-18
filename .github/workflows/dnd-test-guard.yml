@@ -1,0 +1,26 @@
+name: dnd-test-guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require tests-reviewed label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          changed=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' | grep -E '^(term/tests/dnd/|term/tests/snapshots/|term/tests/dnd\.rs$|term/tests/dnd_e2e\.rs$|ci/dnd-tests\.txt$|ci/dnd-test-list\.sh$|\.github/workflows/dnd[^/]*\.yml$)' || true)
+          [ -n "$changed" ] || exit 0
+          if printf '%s' "$LABELS" | jq -e 'index("tests-reviewed")' >/dev/null; then exit 0; fi
+          printf 'ERROR: this PR changes protected test files. A human must review them, then add the "tests-reviewed" label.\n%s\n' "$changed"
+          exit 1

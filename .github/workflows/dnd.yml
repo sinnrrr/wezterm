@@ -96,10 +96,7 @@ jobs:
         run: cargo nextest run --no-fail-fast -p wezterm-escape-parser -p wezterm-term -p mux -p window -p wezterm-gui
 
       - name: Test list guard
-        run: |
-          echo "=====LIST-BEGIN====="
-          sh ci/dnd-test-list.sh
-          echo "=====LIST-END====="
+        run: sh ci/dnd-test-list.sh --check
 
       - name: Snapshot guard
         run: cargo insta test -p wezterm-term --test dnd --check --unreferenced reject

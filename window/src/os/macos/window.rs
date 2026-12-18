@@ -36,7 +36,7 @@ use core_foundation::data::{CFData, CFDataGetBytePtr, CFDataRef};
 use core_foundation::string::{CFString, CFStringRef, UniChar};
 use core_foundation::{declare_TCFType, impl_TCFType};
 use objc::declare::ClassDecl;
-use objc::rc::{StrongPtr, WeakPtr};
+use objc::rc::{autoreleasepool, StrongPtr, WeakPtr};
 use objc::runtime::{Class, Object, Protocol, Sel};
 use objc::*;
 use promise::Future;
@@ -46,7 +46,7 @@ use raw_window_handle::{
 };
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CStr};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -1697,6 +1697,8 @@ struct DragState {
     data: Option<HashMap<String, Result<Vec<u8>, DragDataError>>>,
 }
 
+const MAX_DRAG_TYPES: usize = 256;
+const MAX_DRAG_MIME_LEN: usize = 255;
 const UTI_ROUNDTRIP_PREFIX: &str = "uti-is-typical-apple-nih.";
 const NS_DRAG_OPERATION_COPY: NSUInteger = 1;
 const NS_DRAG_OPERATION_GENERIC: NSUInteger = 4;
@@ -1723,6 +1725,19 @@ fn uti_to_mime(uti: &str, lookup: impl FnOnce(&str) -> Option<String>) -> Option
         None => lookup(uti)?,
     };
     (!mime.is_empty()).then_some(mime)
+}
+
+fn usable_types(types: Vec<(String, DragSource)>) -> Vec<(String, DragSource)> {
+    let mut seen = HashSet::new();
+    types
+        .into_iter()
+        .filter(|(mime, _)| {
+            (1..=MAX_DRAG_MIME_LEN).contains(&mime.len())
+                && mime.bytes().all(|b| b.is_ascii_graphic())
+                && seen.insert(mime.clone())
+        })
+        .take(MAX_DRAG_TYPES)
+        .collect()
 }
 
 fn uttype_mime(uti: &str) -> Option<String> {
@@ -3333,7 +3348,7 @@ impl WindowView {
             }
             let items = pb.pasteboardItems();
             if items.is_null() {
-                return offered;
+                return usable_types(offered);
             }
             for i in 0..items.count() {
                 let types: id = msg_send![items.objectAtIndex(i), types];
@@ -3345,14 +3360,12 @@ impl WindowView {
                         continue;
                     };
                     if let Some(mime) = uti_to_mime(&uti, uttype_mime) {
-                        if !offered.iter().any(|(m, _)| *m == mime) {
-                            offered.push((mime, DragSource::Uti(uti)));
-                        }
+                        offered.push((mime, DragSource::Uti(uti)));
                     }
                 }
             }
         }
-        offered
+        usable_types(offered)
     }
 
     unsafe fn read_drag_data(
@@ -3487,14 +3500,15 @@ impl WindowView {
         let pb: id = unsafe { msg_send![sender, draggingPasteboard] };
         let mut data = HashMap::new();
         let mut budget = MAX_DRAG_DATA_BYTES;
-        for mime in &inner.dnd.status_mimes {
+        let offered_mimes = inner.dnd.offered.iter().map(|(mime, _)| mime);
+        for mime in inner.dnd.status_mimes.iter().chain(offered_mimes) {
             if data.contains_key(mime) {
                 continue;
             }
             let Some((_, source)) = inner.dnd.offered.iter().find(|(m, _)| m == mime) else {
                 continue;
             };
-            let result = unsafe { Self::read_drag_data(pb, source, budget) };
+            let result = autoreleasepool(|| unsafe { Self::read_drag_data(pb, source, budget) });
             if let Ok(bytes) = &result {
                 budget -= bytes.len();
             }
@@ -3844,6 +3858,25 @@ mod test {
         if Class::get("UTType").is_some() {
             assert_eq!(uttype_mime("public.png").as_deref(), Some("image/png"));
             assert_eq!(uttype_mime("public.file-url"), None);
+        }
+
+        let name = |len: usize| "a".repeat(len);
+        for (mimes, want) in [
+            (
+                ["b/b", "a/a", "b/b", "", "a b", "a\n", "\u{e9}"]
+                    .map(String::from)
+                    .to_vec(),
+                vec!["b/b".to_string(), "a/a".to_string()],
+            ),
+            (vec![name(256), name(255)], vec![name(255)]),
+            (
+                (0..300).map(|i| format!("a/{i}")).collect(),
+                (0..256).map(|i| format!("a/{i}")).collect(),
+            ),
+        ] {
+            let types = mimes.into_iter().map(|m| (m, DragSource::Text)).collect();
+            let got: Vec<String> = usable_types(types).into_iter().map(|(m, _)| m).collect();
+            assert_eq!(got, want);
         }
 
         for (mask, copy, mov) in [

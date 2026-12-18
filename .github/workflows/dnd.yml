@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: dnd-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -51,6 +51,12 @@ jobs:
       - name: Test
         run: cargo nextest run --no-fail-fast -p wezterm-escape-parser -p wezterm-term -p mux -p window -p wezterm-gui
 
+      - name: Test list guard
+        run: |
+          echo "=====LIST-BEGIN====="
+          sh ci/dnd-test-list.sh
+          echo "=====LIST-END====="
+
       - name: Snapshot guard
         run: cargo insta test -p wezterm-term --test dnd --check --unreferenced reject
 
@@ -64,3 +70,33 @@ jobs:
         run: cargo nextest run -p wezterm-term --test dnd_e2e --run-ignored all --no-fail-fast
         env:
           WEZTERM_DND_KITTEN: ${{ runner.temp }}/kitten
+
+  mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update
+          sudo -E env CI=yes "PATH=$PATH" ./get-deps
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: dnd-mutants
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+
+      - name: Mutation testing
+        run: cargo mutants -f wezterm-escape-parser/src/dnd.rs -f term/src/dnd.rs --test-package wezterm-term --test-package wezterm-escape-parser -j 2 --minimum-test-timeout 120

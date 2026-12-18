@@ -314,23 +314,9 @@ fn kitten_leave_cancels() {
         "{:?}",
         status
     );
-    host.event(DndHostEvent::Leave);
-    let status = host.next();
-    assert!(
-        matches!(
-            status,
-            DndAlert::Status {
-                operation: None,
-                ..
-            }
-        ),
-        "{:?}",
-        status
-    );
-    assert!(host
-        .alerts
-        .recv_timeout(Duration::from_millis(500))
-        .is_err());
+    assert!(host.event(DndHostEvent::Leave));
+    let late = host.alerts.recv_timeout(Duration::from_secs(2));
+    assert!(late.is_err(), "unexpected alert after leave: {:?}", late);
     assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
     host.child.kill().ok();
 }

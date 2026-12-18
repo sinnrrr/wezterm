@@ -45,7 +45,9 @@ wezterm-surface = {workspace = true, features=["std", "appdata", "use_image"]}
 env_logger.workspace = true
 insta.workspace = true
 k9.workspace = true
+portable-pty.workspace = true
 proptest.workspace = true
+tempfile.workspace = true
 
 [dependencies.termwiz]
 workspace = true

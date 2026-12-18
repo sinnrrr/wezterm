@@ -54,6 +54,17 @@ jobs:
       - name: Snapshot guard
         run: cargo insta test -p wezterm-term --test dnd --check --unreferenced reject
 
+      - name: Fetch kitten
+        run: |
+          curl -fL -o "$RUNNER_TEMP/kitten" https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitten-linux-amd64
+          echo "086a767464c1cbbbe93ed0fcd656047d9771fb6b79d30cd00f5a81f8d2525d1d  $RUNNER_TEMP/kitten" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kitten"
+
+      - name: Kitten e2e
+        run: cargo nextest run -p wezterm-term --test dnd_e2e --run-ignored all --no-fail-fast
+        env:
+          WEZTERM_DND_KITTEN: ${{ runner.temp }}/kitten
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 90

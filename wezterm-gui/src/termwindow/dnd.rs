@@ -1,5 +1,7 @@
 use config::DroppedFileQuoting;
 use mux::pane::PaneId;
+use std::cell::Cell;
+use std::rc::Rc;
 use url::Url;
 use wezterm_term::dnd::{DndAlert, DndError, DndHostEvent, DndOperation, DndOperations};
 use window::{DragDataError, DragEvent, DragEventKind, DragOperation, DragOperations};
@@ -88,8 +90,22 @@ fn dnd_operations(ops: DragOperations) -> DndOperations {
     }
 }
 
+#[derive(Clone)]
+pub struct DndTicket {
+    current: Rc<Cell<u64>>,
+    issued: u64,
+}
+
+impl DndTicket {
+    pub fn is_current(&self) -> bool {
+        self.current.get() == self.issued
+    }
+}
+
 #[derive(Default)]
 pub struct DndRouter {
+    generation: Rc<Cell<u64>>,
+    in_drag: bool,
     hover: Option<PaneId>,
     hover_is_protocol: bool,
     drop_pane: Option<PaneId>,
@@ -106,6 +122,7 @@ impl DndRouter {
     ) -> Vec<DndAction> {
         let is_drop = match ev.kind {
             DragEventKind::Leave => {
+                self.in_drag = false;
                 if self.drop_pane.is_none() {
                     if let (Some(pane), true) = (self.hover, self.hover_is_protocol) {
                         deliver(pane, DndHostEvent::Leave);
@@ -117,6 +134,14 @@ impl DndRouter {
             DragEventKind::Motion => false,
             DragEventKind::Drop => true,
         };
+        if !self.in_drag {
+            self.bump_generation();
+            self.in_drag = true;
+        }
+        if is_drop {
+            self.bump_generation();
+            self.in_drag = false;
+        }
         self.drop_pane = None;
 
         let target = hit.map(|h| h.pane_id);
@@ -233,6 +258,17 @@ impl DndRouter {
             self.reset_hover();
         }
         vec![]
+    }
+
+    pub fn ticket(&self) -> DndTicket {
+        DndTicket {
+            current: self.generation.clone(),
+            issued: self.generation.get(),
+        }
+    }
+
+    fn bump_generation(&self) {
+        self.generation.set(self.generation.get() + 1);
     }
 
     fn reset_hover(&mut self) {
@@ -577,6 +613,27 @@ mod tests {
         assert_eq!(a, none);
         let (a, _) = drag(&mut r, DragEventKind::Drop, Some(P1), None, &[NOTE], &[]);
         assert_eq!(a, none);
+    }
+
+    #[test]
+    fn router_stale_ticket() {
+        let mut r = DndRouter::default();
+        let (m, one) = (Some(P1), &[LIST]);
+        drag(&mut r, DragEventKind::Motion, m, m, one, &[]);
+        drag(&mut r, DragEventKind::Drop, m, m, one, &[]);
+        let first = r.ticket();
+        drag(&mut r, DragEventKind::Leave, None, m, one, &[]);
+        assert!(first.is_current());
+        drag(&mut r, DragEventKind::Motion, m, m, one, &[]);
+        assert!(!first.is_current());
+        drag(&mut r, DragEventKind::Drop, m, m, one, &[]);
+        let second = r.ticket();
+        drag(&mut r, DragEventKind::Drop, m, m, one, &[]);
+        assert!(!second.is_current());
+        let third = r.ticket();
+        drag(&mut r, DragEventKind::Leave, None, m, one, &[]);
+        drag(&mut r, DragEventKind::Motion, m, m, one, &[]);
+        assert!(!third.is_current() && r.ticket().is_current());
     }
 
     #[test]

@@ -1135,14 +1135,16 @@ impl TermWindow {
                     let future = window.drag_read(mime.clone());
                     let window = window.clone();
                     let quoting = self.config.quote_dropped_files;
+                    let ticket = self.dnd.ticket();
                     promise::spawn::spawn(async move {
-                        let pasted = async {
-                            let data = future.await.ok()?;
-                            let text = legacy_paste_text(&mime, &data, quoting)?;
-                            let pane = Mux::get().get_pane(pane_id)?;
-                            pane.send_paste(&text).ok()
+                        let data = future.await;
+                        if !ticket.is_current() {
+                            return;
                         }
-                        .await;
+                        let pasted = data
+                            .ok()
+                            .and_then(|data| legacy_paste_text(&mime, &data, quoting))
+                            .and_then(|text| Mux::get().get_pane(pane_id)?.send_paste(&text).ok());
                         window.drag_finish(pasted.map(|_| DragOperation::Copy));
                     })
                     .detach();

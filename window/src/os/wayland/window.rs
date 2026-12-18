@@ -5,7 +5,6 @@ use std::convert::TryInto;
 use std::io::Read;
 use std::num::NonZeroU32;
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -55,10 +54,13 @@ use wezterm_input_types::{
 use crate::wayland::WaylandConnection;
 use crate::x11::KeyboardWithFallback;
 use crate::{
-    Appearance, Clipboard, Connection, ConnectionOps, Dimensions, Point, Rect,
-    RequestedWindowGeometry, ResizeIncrement, ResolvedGeometry, Window, WindowEvent,
-    WindowEventSender, WindowKeyEvent, WindowOps, WindowState,
+    Appearance, Clipboard, Connection, ConnectionOps, Dimensions, DragDataError, DragEvent,
+    DragEventKind, DragOperation, DragOperations, Point, Rect, RequestedWindowGeometry,
+    ResizeIncrement, ResolvedGeometry, Window, WindowEvent, WindowEventSender, WindowKeyEvent,
+    WindowOps, WindowState,
 };
+
+use super::drag_and_drop::DragAndDropSession;
 
 /// Wayland-specific coordinate conversion methods for Dimensions
 trait WaylandDimensions {
@@ -397,6 +399,7 @@ impl WindowOps for WaylandWindow {
     }
 
     fn close(&self) {
+        self.drag_finish(None);
         WaylandConnection::with_window_inner(self.0, |inner| {
             inner.close();
             Ok(())
@@ -500,6 +503,41 @@ impl WindowOps for WaylandWindow {
         .detach();
     }
 
+    fn drag_set_status(&self, operation: Option<DragOperation>, mimes: Vec<String>) {
+        let window_id = self.0;
+        with_drag_session(move |dnd| {
+            if let Some(session) = dnd {
+                session.set_status(window_id, operation, mimes);
+            }
+        });
+    }
+
+    fn drag_read(&self, mime: String) -> Future<Vec<u8>> {
+        let window_id = self.0;
+        let mut promise = Promise::new();
+        let future = promise.get_future().unwrap();
+        with_drag_session(
+            move |dnd| match dnd.as_ref().filter(|s| s.is_dropped_on(window_id)) {
+                Some(session) => session.read(mime, promise),
+                None => {
+                    promise.err(DragDataError::NoDrop.into());
+                }
+            },
+        );
+        future
+    }
+
+    fn drag_finish(&self, operation: Option<DragOperation>) {
+        let window_id = self.0;
+        with_drag_session(move |dnd| {
+            if dnd.as_ref().map_or(false, |s| s.is_dropped_on(window_id)) {
+                if let Some(session) = dnd.take() {
+                    session.finish(operation);
+                }
+            }
+        });
+    }
+
     fn toggle_fullscreen(&self) {
         WaylandConnection::with_window_inner(self.0, move |inner| {
             if inner.window_state.contains(WindowState::FULL_SCREEN) {
@@ -540,7 +578,28 @@ pub(crate) struct PendingEvent {
     pub(crate) window_state: Option<WindowState>,
 }
 
-pub(crate) fn read_pipe_with_timeout(mut file: ReadPipe) -> anyhow::Result<String> {
+fn with_drag_session<F>(f: F)
+where
+    F: FnOnce(&mut Option<DragAndDropSession>) + Send + 'static,
+{
+    promise::spawn::spawn_into_main_thread(async move {
+        let conn = crate::Connection::get().unwrap().wayland();
+        f(&mut conn.wayland_state.borrow_mut().dnd);
+    })
+    .detach();
+}
+
+pub(crate) fn read_pipe_with_timeout(file: ReadPipe) -> anyhow::Result<String> {
+    Ok(String::from_utf8(read_pipe_bytes_with_timeout(
+        file,
+        |_| Ok(()),
+    )?)?)
+}
+
+pub(super) fn read_pipe_bytes_with_timeout(
+    mut file: ReadPipe,
+    check_len: impl Fn(usize) -> anyhow::Result<()>,
+) -> anyhow::Result<Vec<u8>> {
     let mut result = Vec::new();
 
     // set non-blocking I/O on the pipe
@@ -567,6 +626,7 @@ pub(crate) fn read_pipe_with_timeout(mut file: ReadPipe) -> anyhow::Result<Strin
                     break;
                 }
                 Ok(size) => {
+                    check_len(result.len() + size)?;
                     result.extend_from_slice(&buf[..size]);
                 }
                 Err(e) => bail!("error reading from pipe: {}", e),
@@ -576,7 +636,7 @@ pub(crate) fn read_pipe_with_timeout(mut file: ReadPipe) -> anyhow::Result<Strin
         }
     }
 
-    Ok(String::from_utf8(result)?)
+    Ok(result)
 }
 
 pub struct WaylandWindowInner {
@@ -711,8 +771,23 @@ impl WaylandWindowInner {
         self.dimensions.pixels_to_surface(pixels)
     }
 
-    pub(super) fn dispatch_dropped_files(&mut self, paths: Vec<PathBuf>) {
-        self.events.dispatch(WindowEvent::DroppedFile(paths));
+    pub(super) fn dispatch_drag(
+        &mut self,
+        kind: DragEventKind,
+        (x, y): (f64, f64),
+        mimes: Vec<String>,
+        allowed: DragOperations,
+    ) {
+        let coords = Point::new(
+            self.surface_to_pixels(x as i32) as isize,
+            self.surface_to_pixels(y as i32) as isize,
+        );
+        self.events.dispatch(WindowEvent::Drag(DragEvent {
+            kind,
+            coords,
+            mimes,
+            allowed,
+        }));
     }
 
     pub(crate) fn dispatch_pending_mouse(&mut self) {

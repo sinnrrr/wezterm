@@ -1,21 +1,18 @@
 use smithay_client_toolkit::data_device_manager::data_device::DataDeviceHandler;
-use smithay_client_toolkit::data_device_manager::data_offer::DataOfferHandler;
+use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
 use smithay_client_toolkit::data_device_manager::data_source::DataSourceHandler;
 use smithay_client_toolkit::data_device_manager::WritePipe;
 use smithay_client_toolkit::reexports::client::protocol::wl_data_device::WlDataDevice;
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::Proxy;
 
-use crate::wayland::pointer::PointerUserData;
 use crate::wayland::SurfaceUserData;
 
 use super::copy_and_paste::write_selection_to_pipe;
-use super::drag_and_drop::{DragAndDropSession, WindowAndPipe};
+use super::drag_and_drop::DragAndDropSession;
 use super::state::WaylandState;
 
 pub(super) const TEXT_MIME_TYPE: &str = "text/plain;charset=utf-8";
-pub(super) const URI_MIME_TYPE: &str = "text/uri-list";
 
 impl DataDeviceHandler for WaylandState {
     fn enter(
@@ -23,10 +20,16 @@ impl DataDeviceHandler for WaylandState {
         _conn: &wayland_client::Connection,
         _qh: &wayland_client::QueueHandle<Self>,
         data_device: &WlDataDevice,
-        _x: f64,
-        _y: f64,
+        x: f64,
+        y: f64,
         _surface: &WlSurface,
     ) {
+        if let Some(session) = self.dnd.take() {
+            if !session.is_dropped() {
+                session.leave();
+            }
+        }
+
         let data = match self.data_device {
             Some(ref dv) if dv.inner() == data_device => dv.data(),
             _ => {
@@ -35,7 +38,9 @@ impl DataDeviceHandler for WaylandState {
             }
         };
 
-        let drag_offer = data.drag_offer().unwrap();
+        let Some(drag_offer) = data.drag_offer() else {
+            return;
+        };
 
         log::trace!("Data offer entered: {:?}", drag_offer);
 
@@ -45,29 +50,7 @@ impl DataDeviceHandler for WaylandState {
             None => return,
         };
 
-        drag_offer.with_mime_types(|mime_types| {
-            log::trace!("Data offer mime_types: {:?}", mime_types);
-
-            if let Some(mime) = mime_types.iter().find(|s| *s == URI_MIME_TYPE) {
-                drag_offer.accept_mime_type(*self.last_serial.borrow(), Some(mime.clone()));
-            }
-        });
-
-        drag_offer.set_actions(DndAction::None | DndAction::Copy, DndAction::None);
-
-        let pointer = self.pointer.as_mut().unwrap();
-        let mut pstate = pointer
-            .pointer()
-            .data::<PointerUserData>()
-            .unwrap()
-            .state
-            .lock()
-            .unwrap();
-
-        pstate.drag_and_drop_session = Some(DragAndDropSession {
-            window_id,
-            drag_offer,
-        });
+        self.dnd = Some(DragAndDropSession::enter(window_id, drag_offer, x, y));
         log::trace!("DnD: session started for window_id={}", window_id);
     }
 
@@ -77,17 +60,10 @@ impl DataDeviceHandler for WaylandState {
         _qh: &wayland_client::QueueHandle<Self>,
         _data_device: &WlDataDevice,
     ) {
-        let pointer = self.pointer.as_mut().unwrap();
-        let mut pstate = pointer
-            .pointer()
-            .data::<PointerUserData>()
-            .unwrap()
-            .state
-            .lock()
-            .unwrap();
-        if let Some(session) = pstate.drag_and_drop_session.take() {
-            session.drag_offer.destroy();
-            log::trace!("DnD: session ended for window_id={}", session.window_id);
+        if self.dnd.as_ref().map_or(false, |s| !s.is_dropped()) {
+            if let Some(session) = self.dnd.take() {
+                session.leave();
+            }
         }
     }
 
@@ -96,9 +72,12 @@ impl DataDeviceHandler for WaylandState {
         _conn: &wayland_client::Connection,
         _qh: &wayland_client::QueueHandle<Self>,
         _data_device: &WlDataDevice,
-        _x: f64,
-        _y: f64,
+        x: f64,
+        y: f64,
     ) {
+        if let Some(session) = self.dnd.as_mut() {
+            session.motion(x, y);
+        }
     }
 
     fn selection(
@@ -132,46 +111,36 @@ impl DataDeviceHandler for WaylandState {
         _qh: &wayland_client::QueueHandle<Self>,
         _data_device: &WlDataDevice,
     ) {
-        let pointer = self.pointer.as_mut().unwrap();
-        let mut pstate = pointer
-            .pointer()
-            .data::<PointerUserData>()
-            .unwrap()
-            .state
-            .lock()
-            .unwrap();
-        let Some(mut dnd_session) = pstate.drag_and_drop_session.take() else {
-            log::warn!("DnD: in drop_performed but no session active");
-            return;
-        };
-        if let Some(WindowAndPipe { window_id, read }) = dnd_session.create_pipe_for_drop() {
-            std::thread::spawn(move || {
-                if let Some(paths) = DragAndDropSession::read_paths_from_pipe(read) {
-                    DragAndDropSession::dispatch_dropped_files(window_id, paths);
-                }
-            });
+        match self.dnd.as_mut() {
+            Some(session) => session.drop_performed(),
+            None => log::warn!("DnD: in drop_performed but no session active"),
         }
     }
 }
 
 impl DataOfferHandler for WaylandState {
-    // Ignore drag and drop events
     fn source_actions(
         &mut self,
         _conn: &wayland_client::Connection,
         _qh: &wayland_client::QueueHandle<Self>,
-        _offer: &mut smithay_client_toolkit::data_device_manager::data_offer::DragOffer,
-        _actions: wayland_client::protocol::wl_data_device_manager::DndAction,
+        offer: &mut DragOffer,
+        actions: DndAction,
     ) {
+        if let Some(session) = self.dnd.as_mut().filter(|s| s.is_for(offer)) {
+            session.set_source_actions(actions);
+        }
     }
 
     fn selected_action(
         &mut self,
         _conn: &wayland_client::Connection,
         _qh: &wayland_client::QueueHandle<Self>,
-        _offer: &mut smithay_client_toolkit::data_device_manager::data_offer::DragOffer,
-        _actions: wayland_client::protocol::wl_data_device_manager::DndAction,
+        offer: &mut DragOffer,
+        actions: DndAction,
     ) {
+        if let Some(session) = self.dnd.as_mut().filter(|s| s.is_for(offer)) {
+            session.set_selected_action(actions);
+        }
     }
 }
 

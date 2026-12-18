@@ -17,7 +17,6 @@ use wezterm_input_types::{MousePress, DEFAULT_SCROLL_LINES_PER_TICK};
 use crate::scroll::ScrollAccumulator;
 use crate::wayland::SurfaceUserData;
 
-use super::drag_and_drop::DragAndDropSession;
 use super::state::WaylandState;
 use super::WaylandConnection;
 
@@ -82,8 +81,6 @@ impl PointerUserData {
 pub struct PointerState {
     active_surface_id: Option<ObjectId>,
     serial: u32,
-    /// Active drag-and-drop session, if any.
-    pub drag_and_drop_session: Option<DragAndDropSession>,
 }
 
 impl PointerDataExt for PointerUserData {

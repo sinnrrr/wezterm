@@ -3,7 +3,6 @@ use std::sync::Arc;
 use promise::Promise;
 use smithay_client_toolkit::data_device_manager::data_offer::DragOffer;
 use wayland_client::protocol::wl_data_device_manager::DndAction;
-use wayland_client::Proxy;
 
 use crate::wayland::read_pipe_bytes_with_timeout;
 use crate::{DragDataError, DragEventKind, DragOperation, DragOperations, MAX_DRAG_DATA_BYTES};
@@ -12,7 +11,6 @@ use super::WaylandConnection;
 
 const MAX_MIME_TYPES: usize = 256;
 const MAX_MIME_TYPE_LEN: usize = 255;
-const NEGOTIATED_ACTIONS_SINCE: u32 = 3;
 
 fn operation_to_action(operation: Option<DragOperation>) -> DndAction {
     match operation {
@@ -23,11 +21,27 @@ fn operation_to_action(operation: Option<DragOperation>) -> DndAction {
 }
 
 fn actions_to_operations(actions: DndAction) -> DragOperations {
-    let ask = actions.contains(DndAction::Ask);
     DragOperations {
-        copy: ask || actions.contains(DndAction::Copy),
-        mov: ask || actions.contains(DndAction::Move),
+        copy: actions.contains(DndAction::Copy),
+        mov: actions.contains(DndAction::Move),
     }
+}
+
+fn copy_if_empty(source_actions: DndAction) -> DndAction {
+    if source_actions.is_empty() {
+        DndAction::Copy
+    } else {
+        source_actions
+    }
+}
+
+fn may_finish(
+    dropped: bool,
+    operation: Option<DragOperation>,
+    sent: DndAction,
+    selected: DndAction,
+) -> bool {
+    dropped && !sent.is_empty() && selected == sent && operation_to_action(operation) == sent
 }
 
 fn usable_mimes(offered: &[String]) -> Vec<String> {
@@ -59,15 +73,10 @@ pub(super) struct DragAndDropSession {
 
 impl DragAndDropSession {
     pub(super) fn enter(window_id: usize, offer: DragOffer, x: f64, y: f64) -> Self {
-        let source_actions = if offer.inner().version() < NEGOTIATED_ACTIONS_SINCE {
-            DndAction::Copy
-        } else {
-            offer.source_actions
-        };
         let mut session = Self {
             window_id,
             mimes: offer.with_mime_types(usable_mimes),
-            source_actions,
+            source_actions: copy_if_empty(offer.source_actions),
             selected_action: offer.selected_action,
             requested: (None, vec![]),
             sent_action: DndAction::empty(),
@@ -112,7 +121,7 @@ impl DragAndDropSession {
     }
 
     pub(super) fn set_source_actions(&mut self, actions: DndAction) {
-        self.source_actions = actions;
+        self.source_actions = copy_if_empty(actions);
         if !self.dropped {
             self.send_status();
             self.emit(DragEventKind::Motion);
@@ -181,10 +190,12 @@ impl DragAndDropSession {
     }
 
     pub(super) fn finish(self, operation: Option<DragOperation>) {
-        let negotiated = self.dropped
-            && !self.sent_action.is_empty()
-            && self.selected_action == self.sent_action;
-        if negotiated && operation_to_action(operation) == self.sent_action {
+        if may_finish(
+            self.dropped,
+            operation,
+            self.sent_action,
+            self.selected_action,
+        ) {
             self.offer.finish();
         }
         self.offer.destroy();
@@ -211,11 +222,13 @@ mod test {
     fn drag_actions() {
         let ops = |copy, mov| DragOperations { copy, mov };
         for (actions, expected) in [
-            (DndAction::empty(), ops(false, false)),
+            (copy_if_empty(DndAction::empty()), ops(true, false)),
+            (copy_if_empty(DndAction::Move), ops(false, true)),
             (DndAction::Copy, ops(true, false)),
             (DndAction::Move, ops(false, true)),
             (DndAction::Copy | DndAction::Move, ops(true, true)),
-            (DndAction::Ask, ops(true, true)),
+            (DndAction::Ask, ops(false, false)),
+            (DndAction::Ask | DndAction::Copy, ops(true, false)),
         ] {
             assert_eq!(actions_to_operations(actions), expected, "{:?}", actions);
         }
@@ -225,6 +238,33 @@ mod test {
             (Some(DragOperation::Move), DndAction::Move),
         ] {
             assert_eq!(operation_to_action(operation), expected, "{:?}", operation);
+        }
+    }
+
+    #[test]
+    fn finish_only_when_negotiated() {
+        let none = DndAction::empty();
+        let (copy, mov) = (DndAction::Copy, DndAction::Move);
+        let (op_copy, op_move) = (Some(DragOperation::Copy), Some(DragOperation::Move));
+        for (dropped, operation, sent, selected, expected) in [
+            (true, op_copy, copy, copy, true),
+            (true, op_move, mov, mov, true),
+            (false, op_copy, copy, copy, false),
+            (true, None, copy, copy, false),
+            (true, None, none, none, false),
+            (true, op_copy, none, none, false),
+            (true, op_copy, none, copy, false),
+            (true, op_copy, copy, none, false),
+            (true, op_copy, copy, mov, false),
+            (true, op_move, copy, copy, false),
+            (true, op_copy, copy, DndAction::Ask, false),
+        ] {
+            assert_eq!(
+                may_finish(dropped, operation, sent, selected),
+                expected,
+                "{:?}",
+                (dropped, operation, sent, selected)
+            );
         }
     }
 }

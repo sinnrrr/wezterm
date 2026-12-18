@@ -1,0 +1,9 @@
+# Two answers of 40 MB each: the second goes over 64 MiB and is refused, but its bytes still count. The queued and later requests are refused with EFBIG and the host is not asked to read again.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/plain
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/plain
+repeat 4 > \e]72;t=r:x=1\e\\
+data 1 pattern 40000000
+data 2 pattern 40000000
+> \e]72;t=r:x=1\e\\

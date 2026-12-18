@@ -1,4 +1,4 @@
-# One drop may serve at most 64 MiB in total. Two 32 MiB answers fit, one more byte is refused with EFBIG.
+# One drop may serve at most 64 MiB in total. Two 32 MiB answers fit, a third request is refused with EFBIG without asking the host to read.
 > \e]72;t=a\e\\
 motion 2 2 20 20 copy text/plain
 > \e]72;t=m:o=1\e\\

@@ -1,0 +1,6 @@
+# The pointer offers names that together fill the type list to exactly 65536 bytes. A further name does not fit and is dropped. The drop list is cut the same way. A list one byte too long loses its last name.
+> \e]72;t=a\e\\
+motion 2 2 20 20 copy text/{31990*a} text/{33535*b} text/c
+> \e]72;t=m:o=1\e\\
+drop 2 2 20 20 copy text/{31990*a} text/{33535*b} text/c
+motion 3 3 30 30 copy text/{31990*a} text/{33536*b}

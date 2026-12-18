@@ -41,7 +41,11 @@ fn osc(reply: &KittyDnd) -> String {
 }
 
 fn head(line: &str) -> &str {
-    &line[..line.match_indices(';').nth(1).map_or(40, |(i, _)| i + 17)]
+    &line[..line
+        .match_indices(';')
+        .nth(1)
+        .map_or(40, |(i, _)| i + 17)
+        .min(line.len())]
 }
 
 fn short(line: &str) -> String {

@@ -164,9 +164,14 @@ fn words(payload: &[u8]) -> Vec<String> {
 }
 
 fn clean(mimes: Vec<String>) -> Vec<String> {
+    let mut total = 0;
     mimes
         .into_iter()
         .filter(|m| !m.is_empty() && !m.chars().any(|c| c.is_whitespace() || c.is_control()))
+        .take_while(|m| {
+            total += m.len() + usize::from(total > 0);
+            total <= MAX_MIME_LIST_BYTES
+        })
         .collect()
 }
 
@@ -468,19 +473,26 @@ impl DndState {
         if self.phase != Phase::Dropped || self.in_flight.is_some() {
             return;
         }
-        let mime = self
-            .queue
-            .front()
-            .and_then(|index| index.checked_sub(1))
-            .and_then(|index| self.index_list.get(index))
-            .cloned();
-        if let Some(mime) = mime {
-            self.serial = self.serial.wrapping_add(1);
-            self.in_flight = Some(self.serial);
-            out.push(DndOutput::Alert(DndAlert::ReadData {
-                serial: self.serial,
-                mime,
-            }));
+        while let Some(index) = self.queue.front().copied() {
+            if self.served >= MAX_DROP_BYTES {
+                self.queue.pop_front();
+                let x = i32::try_from(index).unwrap_or(i32::MAX);
+                self.error(out, x, 0, 0, DndError::TooBig.name());
+                continue;
+            }
+            let mime = index
+                .checked_sub(1)
+                .and_then(|index| self.index_list.get(index))
+                .cloned();
+            if let Some(mime) = mime {
+                self.serial = self.serial.wrapping_add(1);
+                self.in_flight = Some(self.serial);
+                out.push(DndOutput::Alert(DndAlert::ReadData {
+                    serial: self.serial,
+                    mime,
+                }));
+            }
+            return;
         }
     }
 
@@ -563,6 +575,7 @@ impl DndState {
         let x = i32::try_from(index).unwrap_or(i32::MAX);
         match result {
             Ok(bytes) if self.served.saturating_add(bytes.len()) > MAX_DROP_BYTES => {
+                self.served = self.served.saturating_add(bytes.len());
                 self.error(out, x, 0, 0, DndError::TooBig.name())
             }
             Ok(bytes) => {

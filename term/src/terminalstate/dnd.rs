@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 use wezterm_escape_parser::dnd::KittyDnd;
 use wezterm_escape_parser::OperatingSystemCommand;
 
+const MAX_PENDING_WRITE_BYTES: usize = 64 * 1024;
+
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_enabled(enabled: bool) {
@@ -20,10 +22,20 @@ pub fn is_enabled() -> bool {
 
 const MACHINE_ID_SALT: &[u8] = b"tty-dnd-protocol-machine-id";
 
+#[cfg(target_os = "linux")]
+fn raw_machine_id() -> Option<String> {
+    std::fs::read_to_string("/etc/machine-id").ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn raw_machine_id() -> Option<String> {
+    machine_uid::get().ok()
+}
+
 fn local_machine_id() -> Option<String> {
     static ID: OnceLock<Option<String>> = OnceLock::new();
     ID.get_or_init(|| {
-        let raw = machine_uid::get().ok()?;
+        let raw = raw_machine_id()?;
         let raw = raw.trim_end();
         if raw.is_empty() {
             return None;
@@ -70,8 +82,10 @@ impl TerminalState {
 
     fn dnd_dispatch(&mut self, out: Vec<DndOutput>) {
         let mut replied = false;
+        let backlog = self.writer.get_ref().pending_bytes() > MAX_PENDING_WRITE_BYTES;
         for output in out {
             match output {
+                DndOutput::Reply(reply) if backlog && reply.kind == Some('m') && reply.x >= 0 => {}
                 DndOutput::Reply(reply) => {
                     write!(self.writer, "{}", OperatingSystemCommand::KittyDnd(reply)).ok();
                     replied = true;

@@ -33,6 +33,8 @@ scenario term/tests/dnd/28-leave-after-drop.txt
 scenario term/tests/dnd/29-chain-size-limit.txt
 scenario term/tests/dnd/30-hostile-type-names.txt
 scenario term/tests/dnd/31-drop-list-differs.txt
+scenario term/tests/dnd/32-spent-budget-answers-efbig.txt
+scenario term/tests/dnd/33-mime-list-bound.txt
 wezterm-escape-parser action_size
 wezterm-escape-parser apc::test::kitty_payload
 wezterm-escape-parser color::tests::from_hsl
@@ -193,11 +195,13 @@ wezterm-term test::test_semantic
 wezterm-term test::test_semantic_1539
 wezterm-term::dnd random_sessions_hold_invariants
 wezterm-term::dnd transcripts
+wezterm-term::dnd_e2e hover_replies_are_skipped_while_output_is_backed_up
 wezterm-term::dnd_e2e kitten_binary_drop
 wezterm-term::dnd_e2e kitten_leave_cancels
 wezterm-term::dnd_e2e kitten_text_plain_drop
 wezterm-term::dnd_e2e kitten_uri_list_drop
 wezterm-term::dnd_e2e shell_support_query
+wezterm-term::dnd_e2e terminal_reset_unregisters_client
 window os::wayland::drag_and_drop::test::drag_actions
 window os::x11::cursor::cursor_icons_use_x11_cursor_glyphs
 window os::x11::window::test::xdnd_types_and_actions

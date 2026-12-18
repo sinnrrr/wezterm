@@ -4,7 +4,7 @@ use portable_pty::{
     Child, CommandBuilder, ExitStatus, MasterPty, NativePtySystem, PtySize, PtySystem,
 };
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -65,6 +65,12 @@ fn pointer(mimes: &[&str]) -> (i32, i32, i32, i32, DndOperations, Vec<String>) {
         allowed,
         mimes.iter().map(|m| m.to_string()).collect(),
     )
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+    }
 }
 
 impl Host {
@@ -221,6 +227,78 @@ fn ask() -> Vec<u8> {
     let mut host = Host::start("sh", &["-c", QUERY, "sh", reply.to_str().unwrap()]);
     assert!(host.exit().success());
     std::fs::read(reply).unwrap()
+}
+
+struct Gate(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Gate {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn bare_terminal(writer: impl Write + Send + 'static) -> Terminal {
+    let size = TerminalSize {
+        rows: 25,
+        cols: 80,
+        pixel_width: 800,
+        pixel_height: 500,
+        dpi: 0,
+    };
+    Terminal::new(size, Arc::new(Config), "WezTerm", "e2e", Box::new(writer))
+}
+
+fn motion(x: i32, mimes: Vec<String>) -> DndHostEvent {
+    let (_, y, px, py, allowed, _) = pointer(&[]);
+    DndHostEvent::Motion {
+        x,
+        y,
+        px,
+        py,
+        allowed,
+        mimes,
+    }
+}
+
+#[test]
+fn terminal_reset_unregisters_client() {
+    let _guard = lock(true);
+    let mut term = bare_terminal(std::io::sink());
+    term.advance_bytes(b"\x1b]72;t=a\x1b\\");
+    assert!(term.dnd_event(motion(3, vec!["text/plain".into()])));
+    term.advance_bytes(b"\x1bc");
+    assert!(!term.dnd_event(motion(4, vec!["text/plain".into()])));
+}
+
+#[test]
+fn hover_replies_are_skipped_while_output_is_backed_up() {
+    let _guard = lock(true);
+    let received = Arc::new(Mutex::new(vec![]));
+    let mut term = bare_terminal(Gate(received.clone()));
+    term.advance_bytes(b"\x1b]72;t=a\x1b\\");
+    let names: Vec<String> = (0..60)
+        .map(|i| format!("text/{i:03}{}", "a".repeat(1000)))
+        .collect();
+    let blocked = received.lock().unwrap();
+    for x in 1..=3 {
+        assert!(term.dnd_event(motion(x, names.clone())));
+    }
+    drop(blocked);
+    let count = || {
+        let log = received.lock().unwrap();
+        String::from_utf8_lossy(&log).matches("t=m:x=").count()
+    };
+    let deadline = Instant::now() + WAIT;
+    while count() < 30 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(count(), 30);
 }
 
 #[test]

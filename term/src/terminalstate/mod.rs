@@ -10,6 +10,7 @@ use num_traits::ToPrimitive;
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use terminfo::{Database, Value};
@@ -461,6 +462,7 @@ fn default_color_map() -> HashMap<u16, RgbColor> {
 /// input from the interactive user, or pastes.
 struct ThreadedWriter {
     sender: Sender<WriterMessage>,
+    pending: Arc<AtomicUsize>,
 }
 
 enum WriterMessage {
@@ -471,12 +473,16 @@ enum WriterMessage {
 impl ThreadedWriter {
     fn new(mut writer: Box<dyn std::io::Write + Send>) -> Self {
         let (sender, receiver) = channel::<WriterMessage>();
+        let pending = Arc::new(AtomicUsize::new(0));
+        let drained = Arc::clone(&pending);
 
         std::thread::spawn(move || {
             while let Ok(msg) = receiver.recv() {
                 match msg {
                     WriterMessage::Data(buf) => {
-                        if writer.write(&buf).is_err() {
+                        let result = writer.write(&buf);
+                        drained.fetch_sub(buf.len(), Ordering::Relaxed);
+                        if result.is_err() {
                             break;
                         }
                     }
@@ -489,12 +495,17 @@ impl ThreadedWriter {
             }
         });
 
-        Self { sender }
+        Self { sender, pending }
+    }
+
+    fn pending_bytes(&self) -> usize {
+        self.pending.load(Ordering::Relaxed)
     }
 }
 
 impl std::io::Write for ThreadedWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.pending.fetch_add(buf.len(), Ordering::Relaxed);
         self.sender
             .send(WriterMessage::Data(buf.to_vec()))
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::BrokenPipe, err))?;

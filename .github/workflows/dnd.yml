@@ -28,7 +28,9 @@ jobs:
           submodules: recursive
 
       - name: Install system deps
-        run: sudo -E env CI=yes "PATH=$PATH" ./get-deps
+        run: |
+          sudo apt-get update
+          sudo -E env CI=yes "PATH=$PATH" ./get-deps
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable

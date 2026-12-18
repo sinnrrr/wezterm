@@ -3,8 +3,8 @@
 use portable_pty::{
     Child, CommandBuilder, ExitStatus, MasterPty, NativePtySystem, PtySize, PtySystem,
 };
-use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -22,6 +22,17 @@ fn lock(enabled: bool) -> MutexGuard<'static, ()> {
     let guard = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
     set_enabled(enabled);
     guard
+}
+
+fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + WAIT;
+    while !done() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 #[derive(Debug)]
@@ -43,6 +54,51 @@ impl AlertHandler for Forward {
     }
 }
 
+struct Gate(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Gate {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn terminal(writer: impl Write + Send + 'static) -> Terminal {
+    let size = TerminalSize::default();
+    Terminal::new(size, Arc::new(Config), "WezTerm", "e2e", Box::new(writer))
+}
+
+fn pointer(drop: bool, x: i32, mimes: impl IntoIterator<Item = impl ToString>) -> DndHostEvent {
+    let allowed = DndOperations {
+        copy: true,
+        mov: true,
+    };
+    let mimes = mimes.into_iter().map(|m| m.to_string()).collect();
+    if drop {
+        DndHostEvent::Drop {
+            x,
+            y: 2,
+            px: 35,
+            py: 50,
+            allowed,
+            mimes,
+        }
+    } else {
+        DndHostEvent::Motion {
+            x,
+            y: 2,
+            px: 35,
+            py: 50,
+            allowed,
+            mimes,
+        }
+    }
+}
+
 struct Host {
     term: Arc<Mutex<Terminal>>,
     alerts: Receiver<DndAlert>,
@@ -52,21 +108,6 @@ struct Host {
     _master: Box<dyn MasterPty + Send>,
 }
 
-fn pointer(mimes: &[&str]) -> (i32, i32, i32, i32, DndOperations, Vec<String>) {
-    let allowed = DndOperations {
-        copy: true,
-        mov: true,
-    };
-    (
-        3,
-        2,
-        35,
-        50,
-        allowed,
-        mimes.iter().map(|m| m.to_string()).collect(),
-    )
-}
-
 impl Drop for Host {
     fn drop(&mut self) {
         self.child.kill().ok();
@@ -74,26 +115,15 @@ impl Drop for Host {
 }
 
 impl Host {
-    fn start(program: &str, args: &[&str]) -> Host {
-        let size = PtySize {
-            rows: 25,
-            cols: 80,
-            pixel_width: 800,
-            pixel_height: 500,
-        };
-        let pair = NativePtySystem::default().openpty(size).unwrap();
+    fn start(program: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Host {
+        let pair = NativePtySystem::default()
+            .openpty(PtySize::default())
+            .unwrap();
         let (tx, alerts) = channel();
-        let terminal_size = TerminalSize {
-            rows: 25,
-            cols: 80,
-            pixel_width: 800,
-            pixel_height: 500,
-            dpi: 0,
-        };
-        let writer = pair.master.take_writer().unwrap();
-        let mut term = Terminal::new(terminal_size, Arc::new(Config), "WezTerm", "e2e", writer);
+        let mut term = terminal(pair.master.take_writer().unwrap());
         term.set_notification_handler(Box::new(Forward(tx)));
-        let (term, log) = (Arc::new(Mutex::new(term)), Arc::new(Mutex::new(vec![])));
+        let term = Arc::new(Mutex::new(term));
+        let log = Arc::new(Mutex::new(vec![]));
         let mut cmd = CommandBuilder::new(program);
         cmd.args(args);
         cmd.env("TERM", "xterm-256color");
@@ -123,8 +153,8 @@ impl Host {
         panic!("{what}\nalerts: {:#?}\nchild output: {log:?}", self.seen)
     }
 
-    fn event(&self, ev: DndHostEvent) -> bool {
-        self.term.lock().unwrap().dnd_event(ev)
+    fn event(&self, event: DndHostEvent) -> bool {
+        self.term.lock().unwrap().dnd_event(event)
     }
 
     fn next(&mut self) -> DndAlert {
@@ -137,67 +167,50 @@ impl Host {
         }
     }
 
-    fn hover(&mut self, mimes: &[&str]) -> DndAlert {
-        let (x, y, px, py, allowed, mimes) = pointer(mimes);
-        let deadline = Instant::now() + WAIT;
-        while !self.event(DndHostEvent::Motion {
-            x,
-            y,
-            px,
-            py,
-            allowed,
-            mimes: mimes.clone(),
-        }) {
-            if Instant::now() > deadline {
-                self.fail(
-                    "terminal never took the drag: program not registered, or treated as remote",
-                )
-            }
-            std::thread::sleep(Duration::from_millis(20));
+    fn hover(&mut self, mime: &str) -> DndAlert {
+        if !wait_for(|| self.event(pointer(false, 3, [mime]))) {
+            self.fail("terminal never took the drag: program not registered, or treated as remote")
         }
         self.next()
     }
 
-    fn drop_onto(&mut self, mimes: &[&str], data: &[(&str, &[u8])]) {
-        self.hover(mimes);
-        let (x, y, px, py, allowed, mimes) = pointer(mimes);
-        self.event(DndHostEvent::Drop {
-            x,
-            y,
-            px,
-            py,
-            allowed,
-            mimes,
-        });
-        while let DndAlert::ReadData { serial, mime } = self.next() {
-            let bytes = data
-                .iter()
-                .find(|(m, _)| *m == mime)
-                .map(|(_, b)| b.to_vec());
-            let result = bytes.ok_or(DndError::NotFound);
+    fn drop_onto(&mut self, mime: &str, data: &[u8]) {
+        self.hover(mime);
+        self.event(pointer(true, 3, [mime]));
+        while let DndAlert::ReadData { serial, mime: got } = self.next() {
+            let result = if got == mime {
+                Ok(data.to_vec())
+            } else {
+                Err(DndError::NotFound)
+            };
             self.event(DndHostEvent::Data { serial, result });
         }
     }
 
     fn exit(&mut self) -> ExitStatus {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                return status;
-            }
-            if Instant::now() > deadline {
-                self.fail("child did not exit")
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        let mut status = None;
+        if !wait_for(|| {
+            status = self.child.try_wait().unwrap();
+            status.is_some()
+        }) {
+            self.fail("child did not exit")
         }
+        status.unwrap()
     }
 
     fn assert_copied(&mut self) {
-        let copy = Some(DndOperation::Copy);
         let ok = matches!(
             self.seen.as_slice(),
-            [DndAlert::Status { operation: a, .. }, DndAlert::ReadData { .. }, DndAlert::Finish { operation: b }]
-                if *a == copy && *b == copy
+            [
+                DndAlert::Status {
+                    operation: Some(DndOperation::Copy),
+                    ..
+                },
+                DndAlert::ReadData { .. },
+                DndAlert::Finish {
+                    operation: Some(DndOperation::Copy)
+                },
+            ]
         );
         if !ok || !self.exit().success() {
             self.fail("expected Status copy, ReadData, Finish copy, then exit 0")
@@ -205,98 +218,53 @@ impl Host {
     }
 }
 
-fn kitten(dest: &std::path::Path, extra: &[&str]) -> Host {
-    let path = std::env::var("WEZTERM_DND_KITTEN")
+fn kitten(dest: &Path, save: Option<String>) -> Host {
+    let program = std::env::var("WEZTERM_DND_KITTEN")
         .expect("WEZTERM_DND_KITTEN must point at the kitten binary");
-    let mut args = vec![
-        "dnd",
-        "--drop-anywhere",
-        "copy",
-        "--exit-on",
-        "drop-finish",
-        "--drop-dest",
-        dest.to_str().unwrap(),
-    ];
-    args.extend_from_slice(extra);
-    Host::start(&path, &args)
+    let mut args = ["dnd", "--drop-anywhere", "copy", "--exit-on", "drop-finish"]
+        .map(String::from)
+        .to_vec();
+    args.extend(["--drop-dest".to_string(), dest.display().to_string()]);
+    args.extend(save);
+    Host::start(&program, args)
 }
 
 fn ask() -> Vec<u8> {
-    let dir = tempfile::tempdir().unwrap();
-    let reply = dir.path().join("reply");
-    let mut host = Host::start("sh", &["-c", QUERY, "sh", reply.to_str().unwrap()]);
-    assert!(host.exit().success());
-    std::fs::read(reply).unwrap()
-}
-
-struct Gate(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Gate {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn bare_terminal(writer: impl Write + Send + 'static) -> Terminal {
-    let size = TerminalSize {
-        rows: 25,
-        cols: 80,
-        pixel_width: 800,
-        pixel_height: 500,
-        dpi: 0,
-    };
-    Terminal::new(size, Arc::new(Config), "WezTerm", "e2e", Box::new(writer))
-}
-
-fn motion(x: i32, mimes: Vec<String>) -> DndHostEvent {
-    let (_, y, px, py, allowed, _) = pointer(&[]);
-    DndHostEvent::Motion {
-        x,
-        y,
-        px,
-        py,
-        allowed,
-        mimes,
-    }
+    let reply = tempfile::NamedTempFile::new().unwrap();
+    let args = ["-c", QUERY, "sh", reply.path().to_str().unwrap()];
+    assert!(Host::start("sh", args).exit().success());
+    std::fs::read(reply.path()).unwrap()
 }
 
 #[test]
 fn terminal_reset_unregisters_client() {
     let _guard = lock(true);
-    let mut term = bare_terminal(std::io::sink());
+    let mut term = terminal(std::io::sink());
     term.advance_bytes(b"\x1b]72;t=a\x1b\\");
-    assert!(term.dnd_event(motion(3, vec!["text/plain".into()])));
+    assert!(term.dnd_event(pointer(false, 3, ["text/plain"])));
     term.advance_bytes(b"\x1bc");
-    assert!(!term.dnd_event(motion(4, vec!["text/plain".into()])));
+    assert!(!term.dnd_event(pointer(false, 4, ["text/plain"])));
 }
 
 #[test]
 fn hover_replies_are_skipped_while_output_is_backed_up() {
     let _guard = lock(true);
     let received = Arc::new(Mutex::new(vec![]));
-    let mut term = bare_terminal(Gate(received.clone()));
+    let mut term = terminal(Gate(received.clone()));
     term.advance_bytes(b"\x1b]72;t=a\x1b\\");
     let names: Vec<String> = (0..60)
         .map(|i| format!("text/{i:03}{}", "a".repeat(1000)))
         .collect();
     let blocked = received.lock().unwrap();
     for x in 1..=3 {
-        assert!(term.dnd_event(motion(x, names.clone())));
+        assert!(term.dnd_event(pointer(false, x, names.clone())));
     }
     drop(blocked);
     let count = || {
         let log = received.lock().unwrap();
         String::from_utf8_lossy(&log).matches("t=m:x=").count()
     };
-    let deadline = Instant::now() + WAIT;
-    while count() < 30 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for(|| count() >= 30);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(count(), 30);
 }
@@ -309,69 +277,48 @@ fn shell_support_query() {
     assert_eq!(ask(), b"\x1b]72;t=q\x1b\\");
 }
 
+fn kitten_drop(mime: &str, data: &[u8], save_as: Option<&str>) -> tempfile::TempDir {
+    let _guard = lock(true);
+    let dest = tempfile::tempdir().unwrap();
+    let save = save_as.map(|name| format!("--drop={mime}:{}", dest.path().join(name).display()));
+    let mut host = kitten(dest.path(), save);
+    host.drop_onto(mime, data);
+    host.assert_copied();
+    dest
+}
+
 #[test]
 #[ignore = "needs kitten binary"]
 fn kitten_uri_list_drop() {
-    let _guard = lock(true);
-    let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = tempfile::tempdir().unwrap();
     let file = src.path().join("a.txt");
     std::fs::write(&file, b"hello from the source\n").unwrap();
     let list = format!("file://{}\r\n", file.display());
-    let mut host = kitten(dest.path(), &[]);
-    host.drop_onto(&["text/uri-list"], &[("text/uri-list", list.as_bytes())]);
-    host.assert_copied();
-    assert_eq!(
-        std::fs::read(dest.path().join("a.txt")).unwrap(),
-        b"hello from the source\n"
-    );
+    let dest = kitten_drop("text/uri-list", list.as_bytes(), None);
+    let copied = std::fs::read(dest.path().join("a.txt")).unwrap();
+    assert_eq!(copied, b"hello from the source\n");
 }
 
 #[test]
 #[ignore = "needs kitten binary"]
 fn kitten_text_plain_drop() {
-    let _guard = lock(true);
-    let dest = tempfile::tempdir().unwrap();
-    let out = dest.path().join("sub").join("saved.txt");
-    let mut host = kitten(
-        dest.path(),
-        &[&format!("--drop=text/plain:{}", out.display())],
+    let text = b"plain \xc3\xa9 text\n";
+    let dest = kitten_drop("text/plain", text, Some("sub/saved.txt"));
+    assert_eq!(
+        std::fs::read(dest.path().join("sub/saved.txt")).unwrap(),
+        text
     );
-    host.drop_onto(&["text/plain"], &[("text/plain", b"plain \xc3\xa9 text\n")]);
-    host.assert_copied();
-    assert_eq!(std::fs::read(out).unwrap(), b"plain \xc3\xa9 text\n");
 }
 
 #[test]
 #[ignore = "needs kitten binary"]
 fn kitten_binary_drop() {
-    let _guard = lock(true);
-    let dest = tempfile::tempdir().unwrap();
-    let out = dest.path().join("blob.bin");
-    let mut x = 0x9E37_79B9_7F4A_7C15u64;
-    let data: Vec<u8> = (0..1 << 20)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            (x >> 32) as u8
-        })
+    let data: Vec<u8> = (0..1u32 << 20)
+        .map(|i| (i.wrapping_mul(0x9E37_79B1) >> 24) as u8)
         .collect();
-    let mut host = kitten(
-        dest.path(),
-        &[&format!(
-            "--drop=application/octet-stream:{}",
-            out.display()
-        )],
-    );
-    host.drop_onto(
-        &["application/octet-stream"],
-        &[("application/octet-stream", &data)],
-    );
-    host.assert_copied();
-    assert_eq!(
-        Sha256::digest(std::fs::read(out).unwrap()),
-        Sha256::digest(&data)
-    );
+    let dest = kitten_drop("application/octet-stream", &data, Some("blob.bin"));
+    let copied = std::fs::read(dest.path().join("blob.bin")).unwrap();
+    assert!(copied == data, "dropped bytes differ");
 }
 
 #[test]
@@ -379,8 +326,8 @@ fn kitten_binary_drop() {
 fn kitten_leave_cancels() {
     let _guard = lock(true);
     let dest = tempfile::tempdir().unwrap();
-    let mut host = kitten(dest.path(), &[]);
-    let status = host.hover(&["text/uri-list"]);
+    let mut host = kitten(dest.path(), None);
+    let status = host.hover("text/uri-list");
     assert!(
         matches!(
             status,
@@ -396,5 +343,4 @@ fn kitten_leave_cancels() {
     let late = host.alerts.recv_timeout(Duration::from_secs(2));
     assert!(late.is_err(), "unexpected alert after leave: {:?}", late);
     assert_eq!(std::fs::read_dir(dest.path()).unwrap().count(), 0);
-    host.child.kill().ok();
 }

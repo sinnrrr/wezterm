@@ -45,6 +45,7 @@ pub enum OperatingSystemCommand {
     SystemNotification(String),
     ITermProprietary(ITermProprietary),
     FinalTermSemanticPrompt(FinalTermSemanticPrompt),
+    KittyDnd(crate::dnd::KittyDnd),
     ChangeColorNumber(Vec<ChangeColorPair>),
     ChangeDynamicColors(DynamicColorNumber, Vec<ColorOrQuery>),
     ResetDynamicColor(DynamicColorNumber),
@@ -363,6 +364,9 @@ impl OperatingSystemCommand {
             }
             FinalTermSemanticPrompt => self::FinalTermSemanticPrompt::parse(osc)
                 .map(OperatingSystemCommand::FinalTermSemanticPrompt),
+            KittyDnd => {
+                crate::dnd::KittyDnd::parse(&osc[1..]).map(OperatingSystemCommand::KittyDnd)
+            }
             ChangeColorNumber => Self::parse_change_color_number(osc),
             ResetColors => Self::parse_reset_colors(osc),
 
@@ -498,6 +502,7 @@ osc_entries!(
     ResetHighlightForegroundColor = "119",
     RxvtProprietary = "777",
     FinalTermSemanticPrompt = "133",
+    KittyDnd = "72",
     ITermProprietary = "1337",
     /// Here the "Sun" suffix comes from the table in
     /// <https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Miscellaneous>
@@ -585,6 +590,7 @@ impl Display for OperatingSystemCommand {
             SystemNotification(s) => write!(f, "9;{}", s)?,
             ITermProprietary(i) => i.fmt(f)?,
             FinalTermSemanticPrompt(i) => i.fmt(f)?,
+            KittyDnd(i) => i.fmt(f)?,
             ResetColors(colors) => {
                 write!(f, "104")?;
                 for c in colors {

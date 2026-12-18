@@ -773,6 +773,11 @@ impl<'a> Performer<'a> {
             OperatingSystemCommand::SetHyperlink(link) => {
                 self.set_hyperlink(link);
             }
+            OperatingSystemCommand::KittyDnd(dnd) => {
+                if self.config.log_unknown_escape_sequences() {
+                    log::warn!("Unhandled OSC 72 {}", dnd);
+                }
+            }
             OperatingSystemCommand::Unspecified(unspec) => {
                 if self.config.log_unknown_escape_sequences() {
                     let mut output = String::new();

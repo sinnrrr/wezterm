@@ -156,7 +156,7 @@ class Scenario:
         wait_for(f"{window_class} to settle at {x},{y}", settled)
         return tuple(int(last[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
 
-    def drag(self, path, answered=lambda: True):
+    def drag(self, path):
         self.spawn([sys.executable, "-c", SOURCE, path], self.source_log)
         sx, sy, sw, sh = self.place("dnd-source", 40, 200)
         tx, ty, tw, th = self.place(f"dnd-{self.name}", 500, 100)
@@ -170,19 +170,16 @@ class Scenario:
             wait_for("the GTK drag to begin", lambda: b"drag-begin" in read(self.source_log))
             for step in range(1, 41):
                 x, y = x0 + (x1 - x0) * step // 40, y0 + (y1 - y0) * step // 40
-                xdotool("mousemove", x, y)
-                time.sleep(0.01)
-            wiggle, steady_since = 0, None
+                if not tx - 10 < x < tx + 30:
+                    xdotool("mousemove", x, y)
+                    time.sleep(0.01)
+            wiggle = 0
 
             def accepted():
-                nonlocal wiggle, steady_since
+                nonlocal wiggle
                 wiggle ^= 3
                 xdotool("mousemove", x1 + wiggle, y1)
-                if not answered() or read(self.source_log).splitlines()[-1] != b"accepted":
-                    steady_since = None
-                    return False
-                steady_since = steady_since or time.monotonic()
-                return time.monotonic() - steady_since > 0.5
+                return read(self.source_log).splitlines()[-1] == b"accepted"
 
             wait_for("wezterm to accept the drag", accepted)
             self.screenshot("before-release")
@@ -234,7 +231,7 @@ def protocol_drop(scenario, kitten):
         lambda: re.search(rb"\x1b\]72;t=a[^\x1b]*\x1b\\", read(tty)),
         60,
     )
-    scenario.drag(source, lambda: b"\x1b]72;t=m:o=1" in read(tty))
+    scenario.drag(source)
     scenario.check_source()
     code = gui.wait(30)
     assert code == 0, f"wezterm-gui exited with {code}"

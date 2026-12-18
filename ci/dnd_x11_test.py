@@ -184,8 +184,9 @@ class Scenario:
     def check_source(self):
         wait_for("the source to see XdndFinished", lambda: b"drag-end" in read(self.source_log))
         log = read(self.source_log)
-        assert b"drag-end succeeded" in log and b"drag-failed" not in log, log
+        assert b"drag-failed" not in log, log
         assert b"drag-data-get text/uri-list" in log, log
+        return log
 
     def screenshot(self, name):
         run("import", "-window", "root", str(self.out / f"{name}.png"))
@@ -242,7 +243,7 @@ def legacy_paste(scenario, _kitten):
     scenario.start_gui([sys.executable, "-c", READER, received])
     wait_for("the reader to start", received.exists, 60)
     scenario.drag(source)
-    scenario.check_source()
+    assert b"drag-end succeeded" in scenario.check_source(), read(scenario.source_log)
     want = str(source).replace(" ", "\\ ").encode() + b" "
     wait_for("the paste", lambda: len(read(received)) >= len(want))
     time.sleep(0.5)

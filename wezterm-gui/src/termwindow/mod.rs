@@ -42,6 +42,7 @@ use config::{
 };
 use lfucache::*;
 use mlua::{FromLua, LuaSerdeExt, UserData, UserDataFields};
+use mux::activity::Activity;
 use mux::pane::{
     CachePolicy, CloseReason, Pane, PaneId, Pattern as MuxPattern, PerformAssignmentResult,
 };
@@ -67,7 +68,7 @@ use termwiz::surface::SequenceNo;
 use wezterm_dynamic::Value;
 use wezterm_font::FontConfiguration;
 use wezterm_term::color::ColorPalette;
-use wezterm_term::dnd::DndHostEvent;
+use wezterm_term::dnd::{DndAlert, DndHostEvent};
 use wezterm_term::input::LastMouseClick;
 use wezterm_term::{Alert, Progress, StableRowIndex, TerminalConfiguration, TerminalSize};
 
@@ -1622,7 +1623,16 @@ impl TermWindow {
             let mux_window_id = *mux_window_id.lock().unwrap();
             let window = window.clone();
             let dead = dead.clone();
+            let activity = matches!(
+                n,
+                MuxNotification::Alert {
+                    alert: Alert::Dnd(DndAlert::Finish { .. }),
+                    ..
+                }
+            )
+            .then(Activity::new);
             promise::spawn::spawn_into_main_thread(async move {
+                let _activity = activity;
                 Self::mux_pane_output_event_callback(n, &window, mux_window_id, &dead)
             })
             .detach();

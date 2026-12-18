@@ -1279,7 +1279,7 @@ impl TermWindow {
                     alert: Alert::Dnd(alert),
                     pane_id,
                 } => {
-                    if !self.window_contains_pane(pane_id) {
+                    if !self.dnd.involves(pane_id) && !self.window_contains_pane(pane_id) {
                         return Ok(());
                     }
                     let actions = self.dnd.on_alert(pane_id, alert);

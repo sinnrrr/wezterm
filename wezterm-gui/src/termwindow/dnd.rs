@@ -265,6 +265,10 @@ impl DndRouter {
         vec![]
     }
 
+    pub fn involves(&self, pane_id: PaneId) -> bool {
+        self.hover == Some(pane_id) || self.drop_pane == Some(pane_id)
+    }
+
     pub fn ticket(&self) -> DndTicket {
         DndTicket {
             current: self.generation.clone(),
@@ -558,7 +562,9 @@ mod tests {
         };
         assert_eq!(r.on_alert(P1, st.clone()), vec![moved]);
         assert_eq!(r.on_alert(P2, st), vec![]);
+        assert_eq!((r.involves(P1), r.involves(P2)), (true, false));
         let (a, c) = drag(&mut r, DragEventKind::Drop, m, m, one, &[P1]);
+        assert!(r.involves(P1));
         assert_eq!(
             (a, matches!(c[0].1, DndHostEvent::Drop { .. })),
             (vec![], true)
@@ -590,6 +596,7 @@ mod tests {
         assert_eq!(r.on_alert(P2, fin.clone()), vec![]);
         assert_eq!(r.on_alert(P1, fin.clone()), vec![done]);
         assert_eq!(r.on_alert(P1, fin), vec![]);
+        assert!(!r.involves(P1));
         drag(&mut r, DragEventKind::Drop, m, m, one, &[P1]);
         let none = DndAction::Finish { operation: None };
         assert_eq!(r.on_pane_removed(P2), vec![]);

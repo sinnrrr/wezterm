@@ -1,6 +1,6 @@
 """Drag a file from a GTK window onto a real wezterm-gui window on the current X display.
 Usage: dnd_x11_test.py WEZTERM_GUI KITTEN OUTPUT_DIR
-Needs xdotool, openbox, x11-utils, imagemagick, python3-gi and gir1.2-gtk-3.0."""
+Needs an X server started with -noreset, xdotool, openbox, x11-utils, imagemagick, python3-gi and gir1.2-gtk-3.0."""
 
 import os
 import re
@@ -32,15 +32,18 @@ from gi.repository import Gdk, GLib, Gtk
 def log(*words):
     print(*words, flush=True)
 
+state = {}
+
 def begin(widget, context):
     log("drag-begin")
-    GLib.timeout_add(10, poll, context)
+    state.update(accepted=False, timer=GLib.timeout_add(5, poll, context))
 
 def poll(context):
-    if int(context.get_selected_action()) == 0:
-        return True
-    log("accepted", context.get_selected_action())
-    return False
+    accepted = int(context.get_selected_action()) != 0
+    if accepted != state["accepted"]:
+        state["accepted"] = accepted
+        log("accepted" if accepted else "not-accepted")
+    return True
 
 def get(widget, context, data, info, when):
     log("drag-data-get", data.get_target().name())
@@ -51,6 +54,7 @@ def failed(widget, context, result):
     return False
 
 def end(widget, context):
+    GLib.source_remove(state["timer"])
     log("drag-end", "succeeded" if Gdk.drag_drop_succeeded(context) else "refused")
 
 GLib.set_prgname("dnd-source")
@@ -152,7 +156,7 @@ class Scenario:
         wait_for(f"{window_class} to settle at {x},{y}", settled)
         return tuple(int(last[k]) for k in ("X", "Y", "WIDTH", "HEIGHT"))
 
-    def drag(self, path):
+    def drag(self, path, answered=lambda: True):
         self.spawn([sys.executable, "-c", SOURCE, path], self.source_log)
         sx, sy, sw, sh = self.place("dnd-source", 40, 200)
         tx, ty, tw, th = self.place(f"dnd-{self.name}", 500, 100)
@@ -168,13 +172,17 @@ class Scenario:
                 x, y = x0 + (x1 - x0) * step // 40, y0 + (y1 - y0) * step // 40
                 xdotool("mousemove", x, y)
                 time.sleep(0.01)
-            wiggle = 0
+            wiggle, steady_since = 0, None
 
             def accepted():
-                nonlocal wiggle
+                nonlocal wiggle, steady_since
                 wiggle ^= 3
                 xdotool("mousemove", x1 + wiggle, y1)
-                return b"accepted" in read(self.source_log)
+                if not answered() or read(self.source_log).splitlines()[-1] != b"accepted":
+                    steady_since = None
+                    return False
+                steady_since = steady_since or time.monotonic()
+                return time.monotonic() - steady_since > 0.5
 
             wait_for("wezterm to accept the drag", accepted)
             self.screenshot("before-release")
@@ -226,7 +234,7 @@ def protocol_drop(scenario, kitten):
         lambda: re.search(rb"\x1b\]72;t=a[^\x1b]*\x1b\\", read(tty)),
         60,
     )
-    scenario.drag(source)
+    scenario.drag(source, lambda: b"\x1b]72;t=m:o=1" in read(tty))
     scenario.check_source()
     code = gui.wait(30)
     assert code == 0, f"wezterm-gui exited with {code}"
@@ -251,16 +259,18 @@ def legacy_paste(scenario, _kitten):
     print(f"pasted {want!r}")
 
 
+def manager_ready(manager):
+    assert manager.poll() is None, f"openbox exited with {manager.returncode}"
+    return "window id" in run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK").stdout
+
+
 def main():
     gui, kitten, out = (str(Path(arg).resolve()) for arg in sys.argv[1:])
     failures = []
     wait_for("the X server", lambda: run("xprop", "-root").returncode == 0)
     with subprocess.Popen(["openbox"]) as manager:
         try:
-            wait_for(
-                "openbox",
-                lambda: "window id" in run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK").stdout,
-            )
+            wait_for("openbox", lambda: manager_ready(manager))
             for test in (protocol_drop, legacy_paste):
                 name = test.__name__.replace("_", "-")
                 scenario, started = Scenario(gui, Path(out), name), time.monotonic()

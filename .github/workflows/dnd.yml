@@ -6,10 +6,6 @@ on:
       - "feat/kitty-dnd-**"
   workflow_dispatch:
 
-concurrency:
-  group: dnd-${{ github.ref }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
 

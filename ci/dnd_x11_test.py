@@ -132,7 +132,7 @@ class Scenario:
 
     def place(self, window_class, x, y):
         def find():
-            found = run("xdotool", "search", "--onlyvisible", "--class", f"^{window_class}$")
+            found = run("xdotool", "search", "--onlyvisible", "--classname", f"^{window_class}$")
             return found.stdout.split()
 
         window = wait_for(f"window {window_class}", find, 60)[-1]
@@ -195,7 +195,9 @@ class Scenario:
             report += [f"== {window}", run("xprop", "-id", window).stdout]
         (self.out / "windows.txt").write_text("\n".join(report))
         for log in sorted(self.out.glob("*.log")):
-            print(f"--- {log}\n{read(log).decode(errors='replace')[-6000:]}")
+            lines = read(log).decode(errors="replace").splitlines()
+            lines = [line for line in lines if "PropertyNotifyEvent" not in line]
+            print(f"--- {log}", *lines[-80:], sep="\n")
 
     def stop(self):
         for proc in self.procs:
